@@ -1167,13 +1167,26 @@ fn latest_summary(conn: &Connection) -> Result<Option<ScanSummary>, String> {
             root: row.get(1).map_err(|error| error.to_string())?,
             track_count: row.get::<_, i64>(2).map_err(|error| error.to_string())? as usize,
             total_bytes: row.get(3).map_err(|error| error.to_string())?,
-            known_runtime_seconds: row.get(4).map_err(|error| error.to_string())?,
-            unknown_runtime_count: row.get::<_, i64>(5).map_err(|error| error.to_string())?
+            known_runtime_seconds: row
+                .get::<_, Option<f64>>(4)
+                .map_err(|error| error.to_string())?
+                .unwrap_or(0.0),
+            unknown_runtime_count: row
+                .get::<_, Option<i64>>(5)
+                .map_err(|error| error.to_string())?
+                .unwrap_or(0)
                 as usize,
         }))
     } else {
         Ok(None)
     }
+}
+
+/// Reads a text column, treating NULL as empty. Libraries made by earlier
+/// builds can have NULL in columns (bpm, comment, key...) that newer builds
+/// expect to be text, and one NULL used to break every scan and reload.
+fn text_column(row: &rusqlite::Row<'_>, index: usize) -> rusqlite::Result<String> {
+    Ok(row.get::<_, Option<String>>(index)?.unwrap_or_default())
 }
 
 fn tracks_for_scan(conn: &Connection, scan_id: &str) -> Result<Vec<TrackRow>, String> {
@@ -1189,25 +1202,25 @@ fn tracks_for_scan(conn: &Connection, scan_id: &str) -> Result<Vec<TrackRow>, St
     let rows = stmt
         .query_map([scan_id], |row| {
             Ok(TrackRow {
-                path: row.get(0)?,
-                relative_folder: row.get(1)?,
-                filename: row.get(2)?,
-                extension: row.get(3)?,
-                file_size_bytes: row.get(4)?,
-                title: row.get(5)?,
-                artist: row.get(6)?,
-                album: row.get(7)?,
-                genre: row.get(8)?,
-                year: row.get(9)?,
+                path: text_column(row, 0)?,
+                relative_folder: text_column(row, 1)?,
+                filename: text_column(row, 2)?,
+                extension: text_column(row, 3)?,
+                file_size_bytes: row.get::<_, Option<i64>>(4)?.unwrap_or(0),
+                title: text_column(row, 5)?,
+                artist: text_column(row, 6)?,
+                album: text_column(row, 7)?,
+                genre: text_column(row, 8)?,
+                year: text_column(row, 9)?,
                 duration_seconds: row.get(10)?,
-                proposed_bucket: row.get(11)?,
-                live365_readiness: row.get(12)?,
-                scan_status: row.get(13)?,
-                metadata_dirty: row.get::<_, i64>(14)? != 0,
-                tag_write_status: row.get(15)?,
-                comment: row.get(16)?,
-                bpm: row.get(17)?,
-                musical_key: row.get(18)?,
+                proposed_bucket: text_column(row, 11)?,
+                live365_readiness: text_column(row, 12)?,
+                scan_status: text_column(row, 13)?,
+                metadata_dirty: row.get::<_, Option<i64>>(14)?.unwrap_or(0) != 0,
+                tag_write_status: text_column(row, 15)?,
+                comment: text_column(row, 16)?,
+                bpm: text_column(row, 17)?,
+                musical_key: text_column(row, 18)?,
                 bitrate_kbps: row.get(19)?,
                 sample_rate_hz: row.get(20)?,
                 bit_depth: row.get(21)?,
@@ -1644,4 +1657,32 @@ pub fn run() {
             dj_mixes::stop_on_exit(app);
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn tracks_with_null_text_columns_still_load() {
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        // A library made by an older build, where bpm/comment/key allow NULL.
+        conn.execute_batch(
+            "create table tracks (
+                scan_id text, path text, relative_folder text, filename text, extension text,
+                file_size_bytes integer, title text, artist text, album text, genre text, year text,
+                duration_seconds real, proposed_bucket text, live365_readiness text,
+                scan_status text, metadata_dirty integer, tag_write_status text,
+                comment text, bpm text, musical_key text,
+                bitrate_kbps integer, sample_rate_hz integer, bit_depth integer
+             );
+             insert into tracks (scan_id, path, relative_folder, filename, extension, file_size_bytes,
+                title, scan_status, metadata_dirty)
+             values ('s1', '/m/a.mp3', '(root)', 'a.mp3', '.mp3', 10, 'A', 'scanned', 0);",
+        )
+        .unwrap();
+        let tracks = super::tracks_for_scan(&conn, "s1").unwrap();
+        assert_eq!(tracks.len(), 1);
+        assert_eq!(tracks[0].bpm, "");
+        assert_eq!(tracks[0].comment, "");
+        assert_eq!(tracks[0].musical_key, "");
+    }
 }
