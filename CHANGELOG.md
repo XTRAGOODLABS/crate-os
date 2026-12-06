@@ -2,6 +2,15 @@
 
 Crate OS began inside the Murphys Community Radio project in June 2026 and was split out for the DJ Edition. The Git history keeps the Crate OS steps from that project, leaving out the radio station's own publishing tools; personal folder paths in older steps were replaced with `<you>` / `<drive>`.
 
+## 0.2.0-beta.3
+
+- New look: the whole app uses the **Midnight** colours from Spin Deck, with a bigger Crate OS logo.
+- Folders from a scan now look like folders. Click one to open it, and use the back arrow or the folder path to go back out. Search looks inside the open folder and every folder under it.
+- Edit a track's **comment, BPM and key** in the track list (comments in bulk too). Write tags saves them into the files, and the CSV and DJ prep exports include them.
+- New **Duplicates** tab: lists songs you have more than one copy of, shows each copy's quality (lossless, bitrate, sample rate, size), marks the best one, and can move a copy you pick to the Trash after asking. Nothing is ever deleted outright. Rescan your library once to see quality.
+- Exporting a folder now includes the folders inside it.
+- Fix: the tag backup now keeps the tags that were in your files before a write, so restoring it really undoes the write.
+
 ## 0.2.0-beta.2
 
 - Adds a **Report a problem** button next to Buy me a coffee. It opens the Crate OS bug form on GitHub with the version, your Mac and recent errors already filled in; nothing is sent unless you press Submit on GitHub.
