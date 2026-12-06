@@ -6,7 +6,7 @@
 
 ### Your music library and your crates in one Mac app.
 
-From **XTRA GOOD LABS** · [**Buy me a coffee ☕**](https://buymeacoffee.com/xtragoodlabs) · [**Website**](https://xtragoodlabs.github.io/crate-os/) · [**Download for Mac**](https://github.com/XTRAGOODLABS/crate-os/releases/download/v0.2.0-beta.4/Crate-OS-DJ-Edition-0.2.0-beta.4-macOS-arm64.zip) · [**Changelog**](CHANGELOG.md) · [**Troubleshooting**](TROUBLESHOOTING.md) · [**More from XTRA GOOD LABS**](https://github.com/XTRAGOODLABS)
+From **XTRA GOOD LABS** · [**Buy me a coffee ☕**](https://buymeacoffee.com/xtragoodlabs) · [**Website**](https://xtragoodlabs.github.io/crate-os/) · [**Download for Mac**](https://github.com/XTRAGOODLABS/crate-os/releases/download/v0.2.0-beta.5/Crate-OS-DJ-Edition-0.2.0-beta.5-macOS-arm64.zip) · [**Changelog**](CHANGELOG.md) · [**Troubleshooting**](TROUBLESHOOTING.md) · [**More from XTRA GOOD LABS**](https://github.com/XTRAGOODLABS)
 
 </div>
 
@@ -14,7 +14,7 @@ Crate OS is a local-first macOS music-library and DJ workflow application built 
 
 GOOD MIXX is no longer part of Crate OS. It is available on its own and inside Spin Deck.
 
-Version: `0.2.0-beta.4`
+Version: `0.2.0-beta.5`
 
 ## Features
 
