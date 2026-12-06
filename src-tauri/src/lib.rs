@@ -1182,11 +1182,18 @@ fn latest_summary(conn: &Connection) -> Result<Option<ScanSummary>, String> {
     }
 }
 
-/// Reads a text column, treating NULL as empty. Libraries made by earlier
-/// builds can have NULL in columns (bpm, comment, key...) that newer builds
-/// expect to be text, and one NULL used to break every scan and reload.
+/// Reads a column as text whatever SQLite stored there. Libraries made by
+/// earlier builds have NULL, numbers (BPM 128.0) or text in columns that newer
+/// builds expect to be text, and one odd value used to break every scan.
 fn text_column(row: &rusqlite::Row<'_>, index: usize) -> rusqlite::Result<String> {
-    Ok(row.get::<_, Option<String>>(index)?.unwrap_or_default())
+    use rusqlite::types::ValueRef;
+    Ok(match row.get_ref(index)? {
+        ValueRef::Null => String::new(),
+        ValueRef::Integer(value) => value.to_string(),
+        ValueRef::Real(value) if value.fract() == 0.0 => format!("{value:.0}"),
+        ValueRef::Real(value) => value.to_string(),
+        ValueRef::Text(bytes) | ValueRef::Blob(bytes) => String::from_utf8_lossy(bytes).into_owned(),
+    })
 }
 
 fn tracks_for_scan(conn: &Connection, scan_id: &str) -> Result<Vec<TrackRow>, String> {
@@ -1671,18 +1678,23 @@ mod tests {
                 file_size_bytes integer, title text, artist text, album text, genre text, year text,
                 duration_seconds real, proposed_bucket text, live365_readiness text,
                 scan_status text, metadata_dirty integer, tag_write_status text,
-                comment text, bpm text, musical_key text,
+                comment, bpm, musical_key,
                 bitrate_kbps integer, sample_rate_hz integer, bit_depth integer
              );
              insert into tracks (scan_id, path, relative_folder, filename, extension, file_size_bytes,
                 title, scan_status, metadata_dirty)
-             values ('s1', '/m/a.mp3', '(root)', 'a.mp3', '.mp3', 10, 'A', 'scanned', 0);",
+             values ('s1', '/m/a.mp3', '(root)', 'a.mp3', '.mp3', 10, 'A', 'scanned', 0);
+             insert into tracks (scan_id, path, relative_folder, filename, extension, file_size_bytes,
+                title, scan_status, metadata_dirty, bpm, musical_key)
+             values ('s1', '/m/b.mp3', '(root)', 'b.mp3', '.mp3', 10, 'B', 'scanned', 0, 128.0, 5);",
         )
         .unwrap();
         let tracks = super::tracks_for_scan(&conn, "s1").unwrap();
-        assert_eq!(tracks.len(), 1);
+        assert_eq!(tracks.len(), 2);
         assert_eq!(tracks[0].bpm, "");
         assert_eq!(tracks[0].comment, "");
         assert_eq!(tracks[0].musical_key, "");
+        assert_eq!(tracks[1].bpm, "128");
+        assert_eq!(tracks[1].musical_key, "5");
     }
 }
