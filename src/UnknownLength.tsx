@@ -56,7 +56,7 @@ export default function UnknownLength({
     try {
       await invoke("move_track_to_trash", { args: { scan_id: scanId, path: confirming.path } });
       onTrashed([confirming.path]);
-      setStatus(`Moved “${confirming.filename}” to the Trash. You can put it back from the Trash in Finder.`);
+      setStatus(`Moved “${confirming.filename}” to the Trash. To undo, drag it back out of the Trash.`);
       setConfirming(null);
     } catch (error) {
       setStatus(error instanceof Error ? error.message : String(error));
@@ -131,7 +131,7 @@ export default function UnknownLength({
               <span className="modal-path">{confirming.path}</span>
             </p>
             <p className="dupes-note">
-              It goes to the Trash, so you can put it back. Playlists in other DJ apps that point at this file will
+              It goes to the Trash, so you can drag it back out. Playlists in other DJ apps that point at this file will
               lose it.
             </p>
             <div className="modal-actions">

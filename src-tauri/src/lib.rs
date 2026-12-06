@@ -310,7 +310,9 @@ fn report_client_error(message: String) {
 /// Nothing is sent unless the person submits the form.
 #[tauri::command]
 fn open_report_problem(app: AppHandle) -> Result<(), String> {
-    open_url(&error_report::report_url(&app.package_info().version.to_string()))
+    open_url(&error_report::report_url(
+        &app.package_info().version.to_string(),
+    ))
 }
 
 #[tauri::command]
@@ -329,7 +331,11 @@ fn open_error_log() -> Result<(), String> {
         fs::write(file, "").map_err(|error| error.to_string())?;
     }
     if cfg!(target_os = "macos") {
-        Command::new("open").arg("-R").arg(file).status().map_err(|error| error.to_string())?;
+        Command::new("open")
+            .arg("-R")
+            .arg(file)
+            .status()
+            .map_err(|error| error.to_string())?;
         Ok(())
     } else {
         open_path(file)
@@ -461,11 +467,33 @@ fn reveal_track_in_finder(app: AppHandle, args: TrashTrackArgs) -> Result<(), St
         return Err("The file is no longer there. Rescan to update the list.".to_string());
     }
     if cfg!(target_os = "macos") {
-        Command::new("open").arg("-R").arg(file).status().map_err(|error| error.to_string())?;
+        Command::new("open")
+            .arg("-R")
+            .arg(file)
+            .status()
+            .map_err(|error| error.to_string())?;
         Ok(())
     } else {
         open_path(file.parent().unwrap_or(file))
     }
+}
+
+/// Moves a file to the Trash without Finder's sound. The default macOS method
+/// asks Finder to do it, which plays the trash sound once per file, so a bulk
+/// clean-up of hundreds of copies sounded like a slot machine. The quiet
+/// method still puts files in the Trash; they're dragged back out instead of
+/// using Finder's "Put Back".
+fn move_to_trash_quietly(file: &Path) -> Result<(), String> {
+    #[allow(unused_mut)]
+    let mut context = trash::TrashContext::default();
+    #[cfg(target_os = "macos")]
+    {
+        use trash::macos::{DeleteMethod, TrashContextExtMacos};
+        context.set_delete_method(DeleteMethod::NsFileManager);
+    }
+    context
+        .delete(file)
+        .map_err(|error| format!("Could not move to Trash: {error}"))
 }
 
 /// Moves one scanned audio file to the Trash (never a permanent delete) and drops it from the scan.
@@ -473,20 +501,63 @@ fn reveal_track_in_finder(app: AppHandle, args: TrashTrackArgs) -> Result<(), St
 fn move_track_to_trash(app: AppHandle, args: TrashTrackArgs) -> Result<(), String> {
     let conn = open_database(&app)?;
     init_database(&conn)?;
+    trash_scanned_track(&conn, &args.scan_id, &args.path)
+}
+
+#[derive(Debug, Deserialize)]
+struct TrashTracksArgs {
+    scan_id: String,
+    paths: Vec<String>,
+}
+
+#[derive(Debug, Serialize)]
+struct TrashTracksResponse {
+    moved: Vec<String>,
+    failed_path: Option<String>,
+    error: Option<String>,
+}
+
+/// Moves many scanned files to the Trash in one go, quietly. Stops at the
+/// first file that can't be moved and reports which one.
+#[tauri::command]
+fn move_tracks_to_trash(
+    app: AppHandle,
+    args: TrashTracksArgs,
+) -> Result<TrashTracksResponse, String> {
+    let conn = open_database(&app)?;
+    init_database(&conn)?;
+    let mut moved = Vec::new();
+    for path in &args.paths {
+        if let Err(error) = trash_scanned_track(&conn, &args.scan_id, path) {
+            return Ok(TrashTracksResponse {
+                moved,
+                failed_path: Some(path.clone()),
+                error: Some(error),
+            });
+        }
+        moved.push(path.clone());
+        let _ = app.emit("trash-progress", moved.len());
+    }
+    Ok(TrashTracksResponse {
+        moved,
+        failed_path: None,
+        error: None,
+    })
+}
+
+fn trash_scanned_track(conn: &Connection, scan_id: &str, path: &str) -> Result<(), String> {
     // Only files that are in this scan can be trashed.
-    let track = tracks_by_paths(&conn, &args.scan_id, std::slice::from_ref(&args.path))?
-        .into_iter()
-        .next()
+    let track = track_in_scan(conn, scan_id, path)?
         .ok_or_else(|| "That file is not in the latest scan.".to_string())?;
     let file = Path::new(&track.path);
     if !file.is_file() {
         return Err("The file is no longer there. Rescan to update the list.".to_string());
     }
-    trash::delete(file).map_err(|error| format!("Could not move to Trash: {error}"))?;
+    move_to_trash_quietly(file)?;
 
     conn.execute(
         "delete from tracks where scan_id = ?1 and path = ?2",
-        params![args.scan_id, track.path],
+        params![scan_id, track.path],
     )
     .map_err(|error| error.to_string())?;
     let counted = track.scan_status != "missing";
@@ -499,9 +570,13 @@ fn move_track_to_trash(app: AppHandle, args: TrashTrackArgs) -> Result<(), Strin
          where id = ?4",
         params![
             if counted { track.file_size_bytes } else { 0 },
-            if counted { track.duration_seconds.unwrap_or(0.0) } else { 0.0 },
+            if counted {
+                track.duration_seconds.unwrap_or(0.0)
+            } else {
+                0.0
+            },
             (counted && track.duration_seconds.is_none()) as i64,
-            args.scan_id,
+            scan_id,
         ],
     )
     .map_err(|error| error.to_string())?;
@@ -651,9 +726,7 @@ fn scan_library_blocking(app: AppHandle, args: ScanArgs) -> Result<ScanSummary, 
                 // Don't hide these: on macOS a blocked drive shows up here.
                 unreadable_folders += 1;
                 if first_unreadable.is_none() {
-                    first_unreadable = error
-                        .path()
-                        .map(|path| path.to_string_lossy().to_string());
+                    first_unreadable = error.path().map(|path| path.to_string_lossy().to_string());
                 }
                 continue;
             }
@@ -897,7 +970,10 @@ fn audio_tags(file: &Path) -> AudioTags {
             .or_else(|| properties.overall_bitrate())
             .filter(|value| *value > 0)
             .map(i64::from),
-        sample_rate_hz: properties.sample_rate().filter(|value| *value > 0).map(i64::from),
+        sample_rate_hz: properties
+            .sample_rate()
+            .filter(|value| *value > 0)
+            .map(i64::from),
         bit_depth: properties.bit_depth().map(i64::from),
         ..AudioTags::default()
     };
@@ -1087,7 +1163,10 @@ fn init_database(conn: &Connection) -> Result<(), String> {
         );
     }
     for column in ["bitrate_kbps", "sample_rate_hz", "bit_depth"] {
-        let _ = conn.execute(&format!("alter table tracks add column {column} integer"), []);
+        let _ = conn.execute(
+            &format!("alter table tracks add column {column} integer"),
+            [],
+        );
     }
     Ok(())
 }
@@ -1196,8 +1275,7 @@ fn latest_summary(conn: &Connection) -> Result<Option<ScanSummary>, String> {
             unknown_runtime_count: row
                 .get::<_, Option<i64>>(5)
                 .map_err(|error| error.to_string())?
-                .unwrap_or(0)
-                as usize,
+                .unwrap_or(0) as usize,
         }))
     } else {
         Ok(None)
@@ -1214,50 +1292,70 @@ fn text_column(row: &rusqlite::Row<'_>, index: usize) -> rusqlite::Result<String
         ValueRef::Integer(value) => value.to_string(),
         ValueRef::Real(value) if value.fract() == 0.0 => format!("{value:.0}"),
         ValueRef::Real(value) => value.to_string(),
-        ValueRef::Text(bytes) | ValueRef::Blob(bytes) => String::from_utf8_lossy(bytes).into_owned(),
+        ValueRef::Text(bytes) | ValueRef::Blob(bytes) => {
+            String::from_utf8_lossy(bytes).into_owned()
+        }
+    })
+}
+
+const TRACK_COLUMNS: &str =
+    "path, relative_folder, filename, extension, file_size_bytes, title, artist, album,
+                    genre, year, duration_seconds, proposed_bucket, live365_readiness, scan_status,
+                    metadata_dirty, tag_write_status, comment, bpm, musical_key,
+                    bitrate_kbps, sample_rate_hz, bit_depth";
+
+fn row_to_track(row: &rusqlite::Row<'_>) -> rusqlite::Result<TrackRow> {
+    Ok(TrackRow {
+        path: text_column(row, 0)?,
+        relative_folder: text_column(row, 1)?,
+        filename: text_column(row, 2)?,
+        extension: text_column(row, 3)?,
+        file_size_bytes: row.get::<_, Option<i64>>(4)?.unwrap_or(0),
+        title: text_column(row, 5)?,
+        artist: text_column(row, 6)?,
+        album: text_column(row, 7)?,
+        genre: text_column(row, 8)?,
+        year: text_column(row, 9)?,
+        duration_seconds: row.get(10)?,
+        proposed_bucket: text_column(row, 11)?,
+        live365_readiness: text_column(row, 12)?,
+        scan_status: text_column(row, 13)?,
+        metadata_dirty: row.get::<_, Option<i64>>(14)?.unwrap_or(0) != 0,
+        tag_write_status: text_column(row, 15)?,
+        comment: text_column(row, 16)?,
+        bpm: text_column(row, 17)?,
+        musical_key: text_column(row, 18)?,
+        bitrate_kbps: row.get(19)?,
+        sample_rate_hz: row.get(20)?,
+        bit_depth: row.get(21)?,
     })
 }
 
 fn tracks_for_scan(conn: &Connection, scan_id: &str) -> Result<Vec<TrackRow>, String> {
     let mut stmt = conn
-        .prepare(
-            "select path, relative_folder, filename, extension, file_size_bytes, title, artist, album,
-                    genre, year, duration_seconds, proposed_bucket, live365_readiness, scan_status,
-                    metadata_dirty, tag_write_status, comment, bpm, musical_key,
-                    bitrate_kbps, sample_rate_hz, bit_depth
-             from tracks where scan_id = ?1 order by relative_folder, filename",
-        )
+        .prepare(&format!(
+            "select {TRACK_COLUMNS} from tracks where scan_id = ?1 order by relative_folder, filename"
+        ))
         .map_err(|error| error.to_string())?;
     let rows = stmt
-        .query_map([scan_id], |row| {
-            Ok(TrackRow {
-                path: text_column(row, 0)?,
-                relative_folder: text_column(row, 1)?,
-                filename: text_column(row, 2)?,
-                extension: text_column(row, 3)?,
-                file_size_bytes: row.get::<_, Option<i64>>(4)?.unwrap_or(0),
-                title: text_column(row, 5)?,
-                artist: text_column(row, 6)?,
-                album: text_column(row, 7)?,
-                genre: text_column(row, 8)?,
-                year: text_column(row, 9)?,
-                duration_seconds: row.get(10)?,
-                proposed_bucket: text_column(row, 11)?,
-                live365_readiness: text_column(row, 12)?,
-                scan_status: text_column(row, 13)?,
-                metadata_dirty: row.get::<_, Option<i64>>(14)?.unwrap_or(0) != 0,
-                tag_write_status: text_column(row, 15)?,
-                comment: text_column(row, 16)?,
-                bpm: text_column(row, 17)?,
-                musical_key: text_column(row, 18)?,
-                bitrate_kbps: row.get(19)?,
-                sample_rate_hz: row.get(20)?,
-                bit_depth: row.get(21)?,
-            })
-        })
+        .query_map([scan_id], row_to_track)
         .map_err(|error| error.to_string())?;
     rows.collect::<Result<Vec<_>, _>>()
         .map_err(|error| error.to_string())
+}
+
+/// One track of a scan, looked up directly (bulk Trash calls this per file,
+/// so it mustn't load the whole library each time).
+fn track_in_scan(conn: &Connection, scan_id: &str, path: &str) -> Result<Option<TrackRow>, String> {
+    let mut stmt = conn
+        .prepare(&format!(
+            "select {TRACK_COLUMNS} from tracks where scan_id = ?1 and path = ?2 limit 1"
+        ))
+        .map_err(|error| error.to_string())?;
+    let mut rows = stmt
+        .query_map(params![scan_id, path], row_to_track)
+        .map_err(|error| error.to_string())?;
+    rows.next().transpose().map_err(|error| error.to_string())
 }
 
 fn tracks_by_paths(
@@ -1675,6 +1773,7 @@ pub fn run() {
             write_tags_to_files,
             restore_latest_tag_backup,
             move_track_to_trash,
+            move_tracks_to_trash,
             reveal_track_in_finder
         ])
         .build(tauri::generate_context!())

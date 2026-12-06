@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { listen } from "@tauri-apps/api/event";
 import { invoke } from "./lib/errorLog";
 
 export type DuplicateTrack = {
@@ -88,23 +89,31 @@ export default function Duplicates({
     if (!scanId || pickedCopies.length === 0) return;
     setIsTrashing(true);
     setStatus("");
-    const moved: string[] = [];
+    const total = pickedCopies.length;
+    setBulkProgress({ done: 0, total });
+    const unlisten = await listen<number>("trash-progress", (event) => setBulkProgress({ done: event.payload, total }));
+    let moved: string[] = [];
     let failure = "";
-    setBulkProgress({ done: 0, total: pickedCopies.length });
-    for (const copy of pickedCopies) {
-      try {
-        await invoke("move_track_to_trash", { args: { scan_id: scanId, path: copy.path } });
-        moved.push(copy.path);
-        setBulkProgress({ done: moved.length, total: pickedCopies.length });
-      } catch (error) {
-        failure = `Stopped at “${copy.filename}”: ${error instanceof Error ? error.message : String(error)}`;
-        break;
+    try {
+      const result = await invoke<{ moved: string[]; failed_path: string | null; error: string | null }>(
+        "move_tracks_to_trash",
+        { args: { scan_id: scanId, paths: pickedCopies.map((copy) => copy.path) } },
+      );
+      moved = result.moved;
+      if (result.failed_path) {
+        const name = result.failed_path.split("/").pop();
+        failure = `Stopped at “${name}”: ${result.error ?? "it couldn’t be moved"}`;
       }
+    } catch (error) {
+      failure = error instanceof Error ? error.message : String(error);
+    } finally {
+      unlisten();
     }
     if (moved.length > 0) onTrashed(moved);
-    setChecked((current) => new Set([...current].filter((path) => !moved.includes(path))));
+    const gone = new Set(moved);
+    setChecked((current) => new Set([...current].filter((path) => !gone.has(path))));
     setStatus(
-      `Moved ${moved.length.toLocaleString()} ${moved.length === 1 ? "copy" : "copies"} to the Trash. You can put them back from the Trash in Finder.` +
+      `Moved ${moved.length.toLocaleString()} ${moved.length === 1 ? "copy" : "copies"} to the Trash. To undo, drag them back out of the Trash.` +
         (failure ? ` ${failure}` : ""),
     );
     setBulkProgress(null);
@@ -121,7 +130,7 @@ export default function Duplicates({
     try {
       await invoke("move_track_to_trash", { args: { scan_id: scanId, path: confirming.copy.path } });
       onTrashed([confirming.copy.path]);
-      setStatus(`Moved “${confirming.copy.filename}” to the Trash. You can put it back from the Trash in Finder.`);
+      setStatus(`Moved “${confirming.copy.filename}” to the Trash. To undo, drag it back out of the Trash.`);
       setConfirming(null);
     } catch (error) {
       setStatus(error instanceof Error ? error.message : String(error));
@@ -143,7 +152,7 @@ export default function Duplicates({
           <p className="dupes-note">
             Copies match when the artist and title are the same and the lengths are within a few seconds, so an
             extended mix and a radio edit stay separate. Nothing is deleted unless you choose it, and files go to
-            the Trash, where you can put them back.
+            the Trash, where you can drag them back out.
           </p>
         </div>
         <label className="dupes-filter">
@@ -252,7 +261,7 @@ export default function Duplicates({
               </p>
             ) : null}
             <p className="dupes-note">
-              They go to the Trash, so you can put them back. Playlists in other DJ apps that point at these files will
+              They go to the Trash, so you can drag them back out. Playlists in other DJ apps that point at these files will
               lose them.
             </p>
             {bulkProgress ? (
@@ -295,7 +304,7 @@ export default function Duplicates({
               {folderLabel(confirming.group.copies[0].relative_folder)}.
             </p>
             <p className="dupes-note">
-              It goes to the Trash, so you can put it back. Playlists in other DJ apps that point at this file will
+              It goes to the Trash, so you can drag it back out. Playlists in other DJ apps that point at this file will
               lose it.
             </p>
             <div className="modal-actions">
