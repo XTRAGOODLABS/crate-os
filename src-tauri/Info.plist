@@ -2,19 +2,11 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-  <!-- GOOD MIXX is served only from Crate OS's local sidecar. Keep the ATS
-       exception scoped to local networking instead of allowing arbitrary web
-       loads. -->
   <!-- Shown by macOS when Crate OS first reads a music folder on an external
        or network drive. -->
   <key>NSRemovableVolumesUsageDescription</key>
   <string>Crate OS reads the music folders you choose on external drives so it can scan and organize your library.</string>
   <key>NSNetworkVolumesUsageDescription</key>
   <string>Crate OS reads the music folders you choose on network drives so it can scan and organize your library.</string>
-  <key>NSAppTransportSecurity</key>
-  <dict>
-    <key>NSAllowsLocalNetworking</key>
-    <true/>
-  </dict>
 </dict>
 </plist>

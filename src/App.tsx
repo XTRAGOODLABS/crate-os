@@ -1,4 +1,3 @@
-import DjMixes from "./DjMixes";
 import Duplicates, { countDuplicateGroups } from "./Duplicates";
 import UnknownLength from "./UnknownLength";
 import PlaylistBuilder from "./PlaylistBuilder";
@@ -92,7 +91,7 @@ const statusOptions = ["all", "new", "changed", "unchanged", "missing", "scanned
 
 
 export default function App() {
-  const [view, setView] = useState<"lib" | "dupes" | "builder" | "mixes">("lib");
+  const [view, setView] = useState<"lib" | "dupes" | "builder">("lib");
   const [folder, setFolder] = useState("");
   const [limit, setLimit] = useState("");
   const [isScanning, setIsScanning] = useState(false);
@@ -416,8 +415,6 @@ export default function App() {
           </button>
           <button type="button" className={view === "builder" ? "tab active" : "tab"}
             aria-pressed={view === "builder"} onClick={() => setView("builder")}>Crate Builder</button>
-          <button type="button" className={view === "mixes" ? "tab active" : "tab"}
-            aria-pressed={view === "mixes"} onClick={() => setView("mixes")}>GOOD MIXX™</button>
           <span className="tabs-spacer" />
           <button type="button" className="tab quiet" title="Support XTRA GOOD LABS"
             onClick={() => void invoke("open_support_page")}>☕ Buy me a coffee</button>
@@ -439,7 +436,6 @@ export default function App() {
           }}
         />
       ) : null}
-      {view === "mixes" ? <DjMixes /> : null}
       {showUnknownLength ? (
         <UnknownLength
           tracks={tracks}

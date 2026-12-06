@@ -22,7 +22,7 @@
   --green: #5ee0a0;
   --amber: #ffd166;
   --red: #ff4d6d;
-  /* Older names still used by Crate Builder and GOOD MIXX views. */
+  /* Older names still used by Crate Builder. */
   --gold: var(--accent);
   --gold-hot: #9fd8ff;
   --radius: 8px;
@@ -1170,33 +1170,6 @@ tbody input[aria-label="Artist"] {
   .browser-tools .search { flex: 1; width: auto; }
 }
 
-/* DJ Mixes: local transition memory (no radio or network dependency) */
-.dj-mixes { margin-top: 28px; padding: 20px; border: 1px solid var(--line); background: var(--panel); border-radius: var(--radius); }
-.dj-mixes-heading { display: flex; justify-content: space-between; align-items: center; gap: 20px; }
-.dj-mixes-heading h2 { margin: 0; color: var(--gold-hot); }
-.dj-mixes-heading p { color: var(--muted); }
-.dj-mixes-controls { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 12px; margin: 18px 0; }
-.dj-mixes-controls label { display: flex; flex-direction: column; gap: 7px; }
-.dj-mixes-controls input, .dj-mixes-controls select { width: 100%; min-width: 0; background: var(--panel-2); color: var(--text); border: 1px solid var(--line); padding: 10px; }
-.dj-mixes button { border: 1px solid var(--line); background: var(--panel-2); color: var(--gold-hot); border-radius: 5px; padding: 10px 12px; }
-.dj-mixes-note, .dj-mixes-list small { color: var(--muted); }
-.dj-mixes-list { padding: 0; list-style: none; }
-.dj-mixes-list li { display: flex; gap: 12px; align-items: center; justify-content: space-between; border-bottom: 1px solid var(--line-soft); padding: 8px 0; }
-.dj-mixes-list small { display: block; }
-.dj-mixes-backup { display: flex; align-items: center; flex-wrap: wrap; gap: 16px; margin-top: 22px; }
-.dj-mixes-backup label { display: flex; align-items: center; gap: 9px; }
-@media (max-width: 650px) { .dj-mixes-heading { flex-direction: column; align-items: start; } }
-
-/* Embedded original DJ Mixes UI, preserved without redesign. */
-.dj-mixes-embedded { margin: 12px 18px 20px; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; background: #0c1018; }
-.dj-mixes-toolbar { display: flex; justify-content: space-between; align-items: center; gap: 16px; flex-wrap: wrap; padding: 10px 14px; background: var(--panel); }
-.dj-mixes-toolbar > div:first-child { display: flex; flex-direction: column; gap: 3px; }
-.dj-mixes-toolbar span { font-size: 12px; color: var(--muted); }
-.dj-mixes-toolbar-actions { display: flex; gap: 8px; }
-.dj-mixes-toolbar button { padding: 8px 12px; background: var(--panel-2); color: var(--text); border: 1px solid var(--line); border-radius: 6px; cursor: pointer; }
-.dj-mixes-frame { display: block; border: none; width: 100%; height: calc(100vh - 190px); min-height: 500px; background: #0c1018; }
-.dj-mixes-lan-url { margin: 0; padding: 10px 14px; border-top: 1px solid var(--line); color: var(--muted); overflow-wrap: anywhere; }
-.dj-mixes-loading { padding: 32px; color: #f4f5f8; }
 
 .playlist-builder { margin: 18px; padding: 20px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); }
 .playlist-builder-head, .playlist-draft-summary { display: flex; align-items: end; justify-content: space-between; gap: 18px; }
