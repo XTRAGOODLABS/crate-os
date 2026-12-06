@@ -500,6 +500,19 @@ h1 sup {
   color: var(--dim);
 }
 
+/* Keep the scan progress to one fixed line so long file paths can't make
+   the page jump up and down while a scan runs. */
+.scan-progress {
+  min-height: 34px;
+}
+
+.scan-progress .status {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  overflow-wrap: normal;
+}
+
 .label {
   color: var(--muted);
 }

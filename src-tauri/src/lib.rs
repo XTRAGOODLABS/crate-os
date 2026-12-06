@@ -784,16 +784,23 @@ fn scan_library_blocking(app: AppHandle, args: ScanArgs) -> Result<ScanSummary, 
         .collect::<HashMap<_, _>>();
     let mut current_paths = HashSet::new();
 
+    // Sending every file to the screen re-rendered it thousands of times a
+    // second on a big drive; a few updates a second is plenty.
+    let mut last_progress = std::time::Instant::now() - std::time::Duration::from_secs(1);
     for (index, file) in files.iter().enumerate() {
-        let _ = app.emit(
-            "scan-progress",
-            ScanProgress {
-                phase: "scanning".to_string(),
-                current: index + 1,
-                total,
-                path: Some(file.to_string_lossy().to_string()),
-            },
-        );
+        let is_last = index + 1 == total;
+        if is_last || last_progress.elapsed() >= std::time::Duration::from_millis(150) {
+            last_progress = std::time::Instant::now();
+            let _ = app.emit(
+                "scan-progress",
+                ScanProgress {
+                    phase: "scanning".to_string(),
+                    current: index + 1,
+                    total,
+                    path: Some(file.to_string_lossy().to_string()),
+                },
+            );
+        }
 
         // One unreadable file (unplugged mid-scan, odd permissions) shouldn't sink the whole scan.
         let Ok(metadata) = fs::metadata(file) else {
