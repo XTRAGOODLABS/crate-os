@@ -9,7 +9,7 @@ use dj_mixes::{
 };
 use lofty::config::WriteOptions;
 use lofty::file::{AudioFile, TaggedFileExt};
-use lofty::tag::{Accessor, Tag};
+use lofty::tag::{Accessor, ItemKey, Tag};
 use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
@@ -62,6 +62,13 @@ struct TrackRow {
     album: String,
     genre: String,
     year: String,
+    // Older tag backups were saved before these fields existed.
+    #[serde(default)]
+    comment: String,
+    #[serde(default)]
+    bpm: String,
+    #[serde(default)]
+    musical_key: String,
     duration_seconds: Option<f64>,
     proposed_bucket: String,
     live365_readiness: String,
@@ -79,6 +86,12 @@ struct TrackMetadataUpdate {
     album: String,
     genre: String,
     year: String,
+    #[serde(default)]
+    comment: String,
+    #[serde(default)]
+    bpm: String,
+    #[serde(default)]
+    musical_key: String,
     proposed_bucket: String,
     live365_readiness: String,
 }
@@ -91,6 +104,7 @@ struct BulkMetadataUpdate {
     album: Option<String>,
     genre: Option<String>,
     year: Option<String>,
+    comment: Option<String>,
     proposed_bucket: Option<String>,
     live365_readiness: Option<String>,
 }
@@ -330,8 +344,9 @@ fn update_track_metadata(app: AppHandle, update: TrackMetadataUpdate) -> Result<
         "update tracks
          set title = ?1, artist = ?2, album = ?3, genre = ?4, year = ?5,
              proposed_bucket = ?6, live365_readiness = ?7,
+             comment = ?8, bpm = ?9, musical_key = ?10,
              metadata_dirty = 1, tag_write_status = 'pending'
-         where scan_id = ?8 and path = ?9",
+         where scan_id = ?11 and path = ?12",
         params![
             update.title,
             update.artist,
@@ -340,6 +355,9 @@ fn update_track_metadata(app: AppHandle, update: TrackMetadataUpdate) -> Result<
             update.year,
             update.proposed_bucket,
             update.live365_readiness,
+            update.comment,
+            update.bpm,
+            update.musical_key,
             update.scan_id,
             update.path,
         ],
@@ -385,6 +403,13 @@ fn bulk_update_tracks(app: AppHandle, update: BulkMetadataUpdate) -> Result<(), 
             )
             .map_err(|error| error.to_string())?;
         }
+        if let Some(value) = &update.comment {
+            conn.execute(
+                "update tracks set comment = ?1 where scan_id = ?2 and path = ?3",
+                params![value, update.scan_id, path],
+            )
+            .map_err(|error| error.to_string())?;
+        }
         if let Some(value) = &update.proposed_bucket {
             conn.execute(
                 "update tracks set proposed_bucket = ?1 where scan_id = ?2 and path = ?3",
@@ -421,7 +446,25 @@ fn write_tags_to_files(app: AppHandle, args: WriteTagsArgs) -> Result<WriteTagsR
         return Err("No selected tracks were found in the latest scan.".to_string());
     }
 
-    let backup_path = write_tag_backup(&app, &tracks)?;
+    // Back up the tags as they are in the files right now, so "restore" puts the files back.
+    let on_disk = tracks
+        .iter()
+        .map(|track| {
+            let tags = audio_tags(Path::new(&track.path));
+            TrackRow {
+                title: tags.title,
+                artist: tags.artist,
+                album: tags.album,
+                genre: tags.genre,
+                year: tags.year,
+                comment: tags.comment,
+                bpm: tags.bpm,
+                musical_key: tags.musical_key,
+                ..track.clone()
+            }
+        })
+        .collect::<Vec<_>>();
+    let backup_path = write_tag_backup(&app, &on_disk)?;
     let mut written_count = 0_usize;
     let mut failed_count = 0_usize;
 
@@ -565,6 +608,9 @@ fn scan_library_blocking(app: AppHandle, args: ScanArgs) -> Result<ScanSummary, 
                 track.genre = previous.genre.clone();
                 track.year = previous.year.clone();
                 track.title = previous.title.clone();
+                track.comment = previous.comment.clone();
+                track.bpm = previous.bpm.clone();
+                track.musical_key = previous.musical_key.clone();
                 track.metadata_dirty = previous.metadata_dirty;
                 track.tag_write_status = previous.tag_write_status.clone();
             } else {
@@ -573,6 +619,9 @@ fn scan_library_blocking(app: AppHandle, args: ScanArgs) -> Result<ScanSummary, 
                 track.genre = fallback_text(&track.genre, &previous.genre);
                 track.year = fallback_text(&track.year, &previous.year);
                 track.title = fallback_text(&track.title, &previous.title);
+                track.comment = fallback_text(&track.comment, &previous.comment);
+                track.bpm = fallback_text(&track.bpm, &previous.bpm);
+                track.musical_key = fallback_text(&track.musical_key, &previous.musical_key);
                 track.tag_write_status = "synced".to_string();
             }
             track.proposed_bucket = previous.proposed_bucket.clone();
@@ -676,6 +725,9 @@ fn track_from_path(root: &Path, file: &Path, size: i64) -> TrackRow {
         album: audio_tags.album,
         genre: audio_tags.genre,
         year: audio_tags.year,
+        comment: audio_tags.comment,
+        bpm: audio_tags.bpm,
+        musical_key: audio_tags.musical_key,
         duration_seconds: audio_duration_seconds(file),
         proposed_bucket,
         live365_readiness,
@@ -692,6 +744,9 @@ struct AudioTags {
     album: String,
     genre: String,
     year: String,
+    comment: String,
+    bpm: String,
+    musical_key: String,
 }
 
 fn audio_tags(file: &Path) -> AudioTags {
@@ -725,6 +780,19 @@ fn audio_tags(file: &Path) -> AudioTags {
         year: tag
             .year()
             .map(|value| value.to_string())
+            .unwrap_or_default(),
+        comment: tag
+            .comment()
+            .map(|value| value.into_owned())
+            .unwrap_or_default(),
+        bpm: tag
+            .get_string(&ItemKey::IntegerBpm)
+            .or_else(|| tag.get_string(&ItemKey::Bpm))
+            .map(|value| value.trim().to_string())
+            .unwrap_or_default(),
+        musical_key: tag
+            .get_string(&ItemKey::InitialKey)
+            .map(|value| value.trim().to_string())
             .unwrap_or_default(),
     }
 }
@@ -833,6 +901,12 @@ fn init_database(conn: &Connection) -> Result<(), String> {
         "alter table tracks add column tag_write_status text not null default 'scanned'",
         [],
     );
+    for column in ["comment", "bpm", "musical_key"] {
+        let _ = conn.execute(
+            &format!("alter table tracks add column {column} text not null default ''"),
+            [],
+        );
+    }
     Ok(())
 }
 
@@ -872,8 +946,8 @@ fn save_scan(
             "insert into tracks (
               scan_id, path, relative_folder, filename, extension, file_size_bytes,
               title, artist, album, genre, year, duration_seconds, proposed_bucket, live365_readiness,
-              scan_status, metadata_dirty, tag_write_status
-            ) values (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)",
+              scan_status, metadata_dirty, tag_write_status, comment, bpm, musical_key
+            ) values (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20)",
             params![
                 scan_id,
                 track.path,
@@ -892,6 +966,9 @@ fn save_scan(
                 track.scan_status,
                 track.metadata_dirty as i64,
                 track.tag_write_status,
+                track.comment,
+                track.bpm,
+                track.musical_key,
             ],
         )
         .map_err(|error| error.to_string())?;
@@ -939,7 +1016,7 @@ fn tracks_for_scan(conn: &Connection, scan_id: &str) -> Result<Vec<TrackRow>, St
         .prepare(
             "select path, relative_folder, filename, extension, file_size_bytes, title, artist, album,
                     genre, year, duration_seconds, proposed_bucket, live365_readiness, scan_status,
-                    metadata_dirty, tag_write_status
+                    metadata_dirty, tag_write_status, comment, bpm, musical_key
              from tracks where scan_id = ?1 order by relative_folder, filename",
         )
         .map_err(|error| error.to_string())?;
@@ -962,6 +1039,9 @@ fn tracks_for_scan(conn: &Connection, scan_id: &str) -> Result<Vec<TrackRow>, St
                 scan_status: row.get(13)?,
                 metadata_dirty: row.get::<_, i64>(14)? != 0,
                 tag_write_status: row.get(15)?,
+                comment: row.get(16)?,
+                bpm: row.get(17)?,
+                musical_key: row.get(18)?,
             })
         })
         .map_err(|error| error.to_string())?;
@@ -1044,8 +1124,9 @@ fn restore_catalog_metadata(
         "update tracks
          set title = ?1, artist = ?2, album = ?3, genre = ?4, year = ?5,
              proposed_bucket = ?6, live365_readiness = ?7,
+             comment = ?8, bpm = ?9, musical_key = ?10,
              metadata_dirty = 0, tag_write_status = 'restored'
-         where scan_id = ?8 and path = ?9",
+         where scan_id = ?11 and path = ?12",
         params![
             track.title,
             track.artist,
@@ -1054,6 +1135,9 @@ fn restore_catalog_metadata(
             track.year,
             track.proposed_bucket,
             track.live365_readiness,
+            track.comment,
+            track.bpm,
+            track.musical_key,
             scan_id,
             track.path,
         ],
@@ -1098,6 +1182,28 @@ fn write_track_tags(track: &TrackRow) -> Result<(), String> {
     } else if track.year.trim().is_empty() {
         tag.remove_year();
     }
+    if track.comment.trim().is_empty() {
+        tag.remove_comment();
+    } else {
+        tag.set_comment(track.comment.trim().to_string());
+    }
+    // ID3 and MP4 store BPM as a whole number; other formats take text.
+    tag.remove_key(&ItemKey::IntegerBpm);
+    tag.remove_key(&ItemKey::Bpm);
+    let bpm = track.bpm.trim();
+    if !bpm.is_empty() {
+        let whole = bpm
+            .parse::<f64>()
+            .map(|value| value.round().to_string())
+            .unwrap_or_else(|_| bpm.to_string());
+        if !tag.insert_text(ItemKey::IntegerBpm, whole) {
+            tag.insert_text(ItemKey::Bpm, bpm.to_string());
+        }
+    }
+    tag.remove_key(&ItemKey::InitialKey);
+    if !track.musical_key.trim().is_empty() {
+        tag.insert_text(ItemKey::InitialKey, track.musical_key.trim().to_string());
+    }
 
     tagged_file
         .save_to_path(path, WriteOptions::default())
@@ -1116,13 +1222,13 @@ fn write_csv_export(path: &Path, tracks: &[TrackRow]) -> Result<(), String> {
     let mut file = File::create(path).map_err(|error| error.to_string())?;
     writeln!(
         file,
-        "artist,title,album,genre,year,duration_seconds,bucket,readiness,status,path"
+        "artist,title,album,genre,year,duration_seconds,bucket,readiness,status,path,comment,bpm,key"
     )
     .map_err(|error| error.to_string())?;
     for track in tracks {
         writeln!(
             file,
-            "{},{},{},{},{},{},{},{},{},{}",
+            "{},{},{},{},{},{},{},{},{},{},{},{},{}",
             csv_field(&track.artist),
             csv_field(&track.title),
             csv_field(&track.album),
@@ -1136,6 +1242,9 @@ fn write_csv_export(path: &Path, tracks: &[TrackRow]) -> Result<(), String> {
             csv_field(&track.live365_readiness),
             csv_field(&track.scan_status),
             csv_field(&track.path),
+            csv_field(&track.comment),
+            csv_field(&track.bpm),
+            csv_field(&track.musical_key),
         )
         .map_err(|error| error.to_string())?;
     }
@@ -1146,13 +1255,13 @@ fn write_dj_prep_export(path: &Path, tracks: &[TrackRow]) -> Result<(), String> 
     let mut file = File::create(path).map_err(|error| error.to_string())?;
     writeln!(
         file,
-        "artist,title,album,genre,year,duration,location,comments,crate,readiness,status"
+        "artist,title,album,genre,year,duration,location,comments,crate,readiness,status,bpm,key"
     )
     .map_err(|error| error.to_string())?;
     for track in tracks.iter().filter(|track| track.scan_status != "missing") {
         writeln!(
             file,
-            "{},{},{},{},{},{},{},{},{},{},{}",
+            "{},{},{},{},{},{},{},{},{},{},{},{},{}",
             csv_field(&track.artist),
             csv_field(&track.title),
             csv_field(&track.album),
@@ -1160,10 +1269,16 @@ fn write_dj_prep_export(path: &Path, tracks: &[TrackRow]) -> Result<(), String> 
             csv_field(&track.year),
             csv_field(&format_duration_colon(track.duration_seconds)),
             csv_field(&track.path),
-            csv_field(&format!("{} | {}", track.proposed_bucket, track.filename)),
+            csv_field(&if track.comment.trim().is_empty() {
+                format!("{} | {}", track.proposed_bucket, track.filename)
+            } else {
+                track.comment.clone()
+            }),
             csv_field(&track.relative_folder),
             csv_field(&track.live365_readiness),
             csv_field(&track.scan_status),
+            csv_field(&track.bpm),
+            csv_field(&track.musical_key),
         )
         .map_err(|error| error.to_string())?;
     }

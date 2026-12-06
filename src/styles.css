@@ -1211,3 +1211,23 @@ tbody input[aria-label="Artist"] {
   box-shadow: none;
   background: transparent;
 }
+
+.bpm-cell input,
+.key-cell input {
+  min-width: 52px;
+  width: 62px;
+  font-variant-numeric: tabular-nums;
+}
+
+.bpm-cell input {
+  color: var(--accent);
+}
+
+.key-cell input {
+  color: var(--purple);
+}
+
+.comment-cell input {
+  min-width: 190px;
+  color: var(--muted);
+}

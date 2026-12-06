@@ -32,6 +32,9 @@ type TrackRow = {
   album: string;
   genre: string;
   year: string;
+  comment: string;
+  bpm: string;
+  musical_key: string;
   duration_seconds: number | null;
   proposed_bucket: string;
   live365_readiness: string;
@@ -46,6 +49,9 @@ type EditableTrackField =
   | "album"
   | "genre"
   | "year"
+  | "comment"
+  | "bpm"
+  | "musical_key"
   | "proposed_bucket"
   | "live365_readiness";
 
@@ -54,6 +60,7 @@ type BulkForm = {
   album: string;
   genre: string;
   year: string;
+  comment: string;
   proposed_bucket: string;
   live365_readiness: string;
 };
@@ -64,6 +71,7 @@ const emptyBulkForm: BulkForm = {
   album: "",
   genre: "",
   year: "",
+  comment: "",
   proposed_bucket: "",
   live365_readiness: "",
 };
@@ -156,6 +164,9 @@ export default function App() {
         album: track.album,
         genre: track.genre,
         year: track.year,
+        comment: track.comment,
+        bpm: track.bpm,
+        musical_key: track.musical_key,
         proposed_bucket: track.proposed_bucket,
         live365_readiness: track.live365_readiness,
       },
@@ -338,7 +349,7 @@ export default function App() {
       .filter((track) => statusFilter === "all" || track.scan_status === statusFilter)
       .filter((track) => {
         if (!query) return true;
-        return [track.artist, track.title, track.album, track.genre, track.filename, track.path]
+        return [track.artist, track.title, track.album, track.genre, track.comment, track.musical_key, track.filename, track.path]
           .join(" ")
           .toLowerCase()
           .includes(query);
@@ -640,6 +651,11 @@ export default function App() {
                     value={bulkForm.genre}
                     onChange={(event) => setBulkForm({ ...bulkForm, genre: event.target.value })}
                   />
+                  <input
+                    placeholder="Set comment"
+                    value={bulkForm.comment}
+                    onChange={(event) => setBulkForm({ ...bulkForm, comment: event.target.value })}
+                  />
                   <select
                     value={bulkForm.proposed_bucket}
                     onChange={(event) => setBulkForm({ ...bulkForm, proposed_bucket: event.target.value })}
@@ -687,10 +703,13 @@ export default function App() {
                         </th>
                         <th>Title</th>
                         <th>Artist</th>
+                        <th className="bpm-cell">BPM</th>
+                        <th className="key-cell">Key</th>
                         <th>Album</th>
                         <th>Genre</th>
                         <th className="year-cell">Year</th>
                         <th className="time-cell">Time</th>
+                        <th>Comment</th>
                         <th>Bucket</th>
                         <th>Readiness</th>
                         <th>Status</th>
@@ -743,6 +762,24 @@ export default function App() {
                                 onChange={(event) => updateTrackField(track.path, "artist", event.target.value)}
                               />
                             </td>
+                            <td className="bpm-cell">
+                              <input
+                                value={track.bpm}
+                                placeholder="—"
+                                inputMode="decimal"
+                                aria-label="BPM"
+                                onChange={(event) => updateTrackField(track.path, "bpm", event.target.value)}
+                              />
+                            </td>
+                            <td className="key-cell">
+                              <input
+                                value={track.musical_key}
+                                placeholder="—"
+                                aria-label="Key"
+                                title="Musical key, for example 8A or Am"
+                                onChange={(event) => updateTrackField(track.path, "musical_key", event.target.value)}
+                              />
+                            </td>
                             <td>
                               <input
                                 value={track.album}
@@ -768,6 +805,15 @@ export default function App() {
                               />
                             </td>
                             <td className="time-cell">{formatClock(track.duration_seconds)}</td>
+                            <td className="comment-cell">
+                              <input
+                                value={track.comment}
+                                placeholder="Add comment"
+                                aria-label="Comment"
+                                title={track.comment || undefined}
+                                onChange={(event) => updateTrackField(track.path, "comment", event.target.value)}
+                              />
+                            </td>
                             <td>
                               <select
                                 value={track.proposed_bucket}
