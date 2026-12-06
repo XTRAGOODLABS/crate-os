@@ -310,7 +310,9 @@ fn report_client_error(message: String) {
 /// Nothing is sent unless the person submits the form.
 #[tauri::command]
 fn open_report_problem(app: AppHandle) -> Result<(), String> {
-    open_url(&error_report::report_url(&app.package_info().version.to_string()))
+    open_url(&error_report::report_url(
+        &app.package_info().version.to_string(),
+    ))
 }
 
 #[tauri::command]
@@ -329,7 +331,11 @@ fn open_error_log() -> Result<(), String> {
         fs::write(file, "").map_err(|error| error.to_string())?;
     }
     if cfg!(target_os = "macos") {
-        Command::new("open").arg("-R").arg(file).status().map_err(|error| error.to_string())?;
+        Command::new("open")
+            .arg("-R")
+            .arg(file)
+            .status()
+            .map_err(|error| error.to_string())?;
         Ok(())
     } else {
         open_path(file)
@@ -446,25 +452,112 @@ struct TrashTrackArgs {
     path: String,
 }
 
-/// Moves one scanned audio file to the Trash (never a permanent delete) and drops it from the scan.
+/// Shows one scanned audio file selected in Finder.
 #[tauri::command]
-fn move_track_to_trash(app: AppHandle, args: TrashTrackArgs) -> Result<(), String> {
+fn reveal_track_in_finder(app: AppHandle, args: TrashTrackArgs) -> Result<(), String> {
     let conn = open_database(&app)?;
     init_database(&conn)?;
-    // Only files that are in this scan can be trashed.
+    // Only files that are in this scan can be revealed.
     let track = tracks_by_paths(&conn, &args.scan_id, std::slice::from_ref(&args.path))?
         .into_iter()
         .next()
         .ok_or_else(|| "That file is not in the latest scan.".to_string())?;
     let file = Path::new(&track.path);
+    if !file.exists() {
+        return Err("The file is no longer there. Rescan to update the list.".to_string());
+    }
+    if cfg!(target_os = "macos") {
+        Command::new("open")
+            .arg("-R")
+            .arg(file)
+            .status()
+            .map_err(|error| error.to_string())?;
+        Ok(())
+    } else {
+        open_path(file.parent().unwrap_or(file))
+    }
+}
+
+/// Moves a file to the Trash without Finder's sound. The default macOS method
+/// asks Finder to do it, which plays the trash sound once per file, so a bulk
+/// clean-up of hundreds of copies sounded like a slot machine. The quiet
+/// method still puts files in the Trash; they're dragged back out instead of
+/// using Finder's "Put Back".
+fn move_to_trash_quietly(file: &Path) -> Result<(), String> {
+    #[allow(unused_mut)]
+    let mut context = trash::TrashContext::default();
+    #[cfg(target_os = "macos")]
+    {
+        use trash::macos::{DeleteMethod, TrashContextExtMacos};
+        context.set_delete_method(DeleteMethod::NsFileManager);
+    }
+    context
+        .delete(file)
+        .map_err(|error| format!("Could not move to Trash: {error}"))
+}
+
+/// Moves one scanned audio file to the Trash (never a permanent delete) and drops it from the scan.
+#[tauri::command]
+fn move_track_to_trash(app: AppHandle, args: TrashTrackArgs) -> Result<(), String> {
+    let conn = open_database(&app)?;
+    init_database(&conn)?;
+    trash_scanned_track(&conn, &args.scan_id, &args.path)
+}
+
+#[derive(Debug, Deserialize)]
+struct TrashTracksArgs {
+    scan_id: String,
+    paths: Vec<String>,
+}
+
+#[derive(Debug, Serialize)]
+struct TrashTracksResponse {
+    moved: Vec<String>,
+    failed_path: Option<String>,
+    error: Option<String>,
+}
+
+/// Moves many scanned files to the Trash in one go, quietly. Stops at the
+/// first file that can't be moved and reports which one.
+#[tauri::command]
+fn move_tracks_to_trash(
+    app: AppHandle,
+    args: TrashTracksArgs,
+) -> Result<TrashTracksResponse, String> {
+    let conn = open_database(&app)?;
+    init_database(&conn)?;
+    let mut moved = Vec::new();
+    for path in &args.paths {
+        if let Err(error) = trash_scanned_track(&conn, &args.scan_id, path) {
+            return Ok(TrashTracksResponse {
+                moved,
+                failed_path: Some(path.clone()),
+                error: Some(error),
+            });
+        }
+        moved.push(path.clone());
+        let _ = app.emit("trash-progress", moved.len());
+    }
+    Ok(TrashTracksResponse {
+        moved,
+        failed_path: None,
+        error: None,
+    })
+}
+
+fn trash_scanned_track(conn: &Connection, scan_id: &str, path: &str) -> Result<(), String> {
+    // Only files that are in this scan can be trashed.
+    let track = track_in_scan(conn, scan_id, path)?
+        .ok_or_else(|| "That file is not in the latest scan.".to_string())?;
+    let file = Path::new(&track.path);
     if !file.is_file() {
         return Err("The file is no longer there. Rescan to update the list.".to_string());
     }
-    trash::delete(file).map_err(|error| format!("Could not move to Trash: {error}"))?;
+    move_to_trash_quietly(file)?;
 
     conn.execute(
         "delete from tracks where scan_id = ?1 and path = ?2",
-        params![args.scan_id, track.path],
+        params![scan_id, track.path],
     )
     .map_err(|error| error.to_string())?;
     let counted = track.scan_status != "missing";
@@ -477,9 +570,13 @@ fn move_track_to_trash(app: AppHandle, args: TrashTrackArgs) -> Result<(), Strin
          where id = ?4",
         params![
             if counted { track.file_size_bytes } else { 0 },
-            if counted { track.duration_seconds.unwrap_or(0.0) } else { 0.0 },
+            if counted {
+                track.duration_seconds.unwrap_or(0.0)
+            } else {
+                0.0
+            },
             (counted && track.duration_seconds.is_none()) as i64,
-            args.scan_id,
+            scan_id,
         ],
     )
     .map_err(|error| error.to_string())?;
@@ -605,24 +702,72 @@ async fn scan_library(
 fn scan_library_blocking(app: AppHandle, args: ScanArgs) -> Result<ScanSummary, String> {
     let root = PathBuf::from(&args.root);
     if !root.is_dir() {
-        return Err("Choose an existing folder before scanning.".to_string());
+        return Err(format!(
+            "Crate OS can't find the folder {}. If it's on an external drive, check that the drive is plugged in and shows up in Finder, then choose the folder again with Browse.",
+            root.display()
+        ));
+    }
+
+    if let Err(error) = fs::read_dir(&root) {
+        return Err(folder_access_message(&root, &error));
     }
 
     let mut files = Vec::new();
-    for entry in WalkDir::new(&root)
+    let mut unreadable_folders = 0_usize;
+    let mut first_unreadable: Option<String> = None;
+    let walker = WalkDir::new(&root)
         .follow_links(false)
         .into_iter()
-        .filter_map(Result::ok)
-    {
+        .filter_entry(|entry| entry.depth() == 0 || !is_hidden_system_entry(entry.path()));
+    for entry in walker {
+        let entry = match entry {
+            Ok(entry) => entry,
+            Err(error) => {
+                // Don't hide these: on macOS a blocked drive shows up here.
+                unreadable_folders += 1;
+                if first_unreadable.is_none() {
+                    first_unreadable = error.path().map(|path| path.to_string_lossy().to_string());
+                }
+                continue;
+            }
+        };
         if !entry.file_type().is_file() {
             continue;
         }
         if is_audio_file(entry.path()) {
             files.push(entry.path().to_path_buf());
+            if files.len() % 250 == 0 {
+                let _ = app.emit(
+                    "scan-progress",
+                    ScanProgress {
+                        phase: "discovering".to_string(),
+                        current: files.len(),
+                        total: 0,
+                        path: Some(entry.path().to_string_lossy().to_string()),
+                    },
+                );
+            }
             if args.limit.is_some_and(|limit| files.len() >= limit) {
                 break;
             }
         }
+    }
+
+    if files.is_empty() {
+        if unreadable_folders > 0 {
+            return Err(format!(
+                "Crate OS couldn't open {unreadable_folders} folder(s) on this drive{}, so no music was found. {}",
+                first_unreadable
+                    .map(|path| format!(" (for example {path})"))
+                    .unwrap_or_default(),
+                PERMISSION_HELP
+            ));
+        }
+        return Err(format!(
+            "No music files were found in {}. Crate OS looks for {} files. Check that this is the folder that holds your music.",
+            root.display(),
+            AUDIO_EXTENSIONS.join(", ")
+        ));
     }
 
     let total = files.len();
@@ -639,18 +784,28 @@ fn scan_library_blocking(app: AppHandle, args: ScanArgs) -> Result<ScanSummary, 
         .collect::<HashMap<_, _>>();
     let mut current_paths = HashSet::new();
 
+    // Sending every file to the screen re-rendered it thousands of times a
+    // second on a big drive; a few updates a second is plenty.
+    let mut last_progress = std::time::Instant::now() - std::time::Duration::from_secs(1);
     for (index, file) in files.iter().enumerate() {
-        let _ = app.emit(
-            "scan-progress",
-            ScanProgress {
-                phase: "scanning".to_string(),
-                current: index + 1,
-                total,
-                path: Some(file.to_string_lossy().to_string()),
-            },
-        );
+        let is_last = index + 1 == total;
+        if is_last || last_progress.elapsed() >= std::time::Duration::from_millis(150) {
+            last_progress = std::time::Instant::now();
+            let _ = app.emit(
+                "scan-progress",
+                ScanProgress {
+                    phase: "scanning".to_string(),
+                    current: index + 1,
+                    total,
+                    path: Some(file.to_string_lossy().to_string()),
+                },
+            );
+        }
 
-        let metadata = fs::metadata(file).map_err(|error| error.to_string())?;
+        // One unreadable file (unplugged mid-scan, odd permissions) shouldn't sink the whole scan.
+        let Ok(metadata) = fs::metadata(file) else {
+            continue;
+        };
         let size = metadata.len() as i64;
         total_bytes += size;
         let mut track = track_from_path(&root, file, size);
@@ -809,7 +964,10 @@ struct AudioTags {
 }
 
 fn audio_tags(file: &Path) -> AudioTags {
-    let Ok(tagged_file) = lofty::read_from_path(file) else {
+    // A damaged file can make the tag reader panic. In a big library that one
+    // file used to sink the whole scan, so treat a panic like unreadable tags.
+    let read = std::panic::catch_unwind(|| lofty::read_from_path(file));
+    let Ok(Ok(tagged_file)) = read else {
         return AudioTags::default();
     };
     let properties = tagged_file.properties();
@@ -819,7 +977,10 @@ fn audio_tags(file: &Path) -> AudioTags {
             .or_else(|| properties.overall_bitrate())
             .filter(|value| *value > 0)
             .map(i64::from),
-        sample_rate_hz: properties.sample_rate().filter(|value| *value > 0).map(i64::from),
+        sample_rate_hz: properties
+            .sample_rate()
+            .filter(|value| *value > 0)
+            .map(i64::from),
         bit_depth: properties.bit_depth().map(i64::from),
         ..AudioTags::default()
     };
@@ -934,7 +1095,37 @@ fn classify(haystack: &str) -> String {
     "day_safe_review".to_string()
 }
 
+const PERMISSION_HELP: &str = "On a Mac, open System Settings > Privacy & Security > Files and Folders, find Crate OS, and turn on Removable Volumes (or Network Volumes). If Crate OS isn't listed, add it under Full Disk Access. Then quit Crate OS, reopen it, and pick the folder with Browse.";
+
+fn folder_access_message(root: &Path, error: &std::io::Error) -> String {
+    if error.kind() == std::io::ErrorKind::PermissionDenied {
+        format!(
+            "macOS isn't letting Crate OS read {}. {}",
+            root.display(),
+            PERMISSION_HELP
+        )
+    } else {
+        format!(
+            "Crate OS couldn't open {}: {}. Check that the drive is plugged in and mounted, then try again.",
+            root.display(),
+            error
+        )
+    }
+}
+
+/// Skips macOS bookkeeping on external drives: "._song.mp3" resource-fork
+/// files that exFAT/FAT drives get next to every track, plus folders such as
+/// .Spotlight-V100, .Trashes and .fseventsd that the app can't (and needn't) read.
+fn is_hidden_system_entry(path: &Path) -> bool {
+    path.file_name()
+        .map(|name| name.to_string_lossy().starts_with('.'))
+        .unwrap_or(false)
+}
+
 fn is_audio_file(path: &Path) -> bool {
+    if is_hidden_system_entry(path) {
+        return false;
+    }
     path.extension()
         .map(|ext| ext.to_string_lossy().to_lowercase())
         .is_some_and(|ext| AUDIO_EXTENSIONS.contains(&ext.as_str()))
@@ -979,7 +1170,10 @@ fn init_database(conn: &Connection) -> Result<(), String> {
         );
     }
     for column in ["bitrate_kbps", "sample_rate_hz", "bit_depth"] {
-        let _ = conn.execute(&format!("alter table tracks add column {column} integer"), []);
+        let _ = conn.execute(
+            &format!("alter table tracks add column {column} integer"),
+            [],
+        );
     }
     Ok(())
 }
@@ -1081,55 +1275,94 @@ fn latest_summary(conn: &Connection) -> Result<Option<ScanSummary>, String> {
             root: row.get(1).map_err(|error| error.to_string())?,
             track_count: row.get::<_, i64>(2).map_err(|error| error.to_string())? as usize,
             total_bytes: row.get(3).map_err(|error| error.to_string())?,
-            known_runtime_seconds: row.get(4).map_err(|error| error.to_string())?,
-            unknown_runtime_count: row.get::<_, i64>(5).map_err(|error| error.to_string())?
-                as usize,
+            known_runtime_seconds: row
+                .get::<_, Option<f64>>(4)
+                .map_err(|error| error.to_string())?
+                .unwrap_or(0.0),
+            unknown_runtime_count: row
+                .get::<_, Option<i64>>(5)
+                .map_err(|error| error.to_string())?
+                .unwrap_or(0) as usize,
         }))
     } else {
         Ok(None)
     }
 }
 
-fn tracks_for_scan(conn: &Connection, scan_id: &str) -> Result<Vec<TrackRow>, String> {
-    let mut stmt = conn
-        .prepare(
-            "select path, relative_folder, filename, extension, file_size_bytes, title, artist, album,
+/// Reads a column as text whatever SQLite stored there. Libraries made by
+/// earlier builds have NULL, numbers (BPM 128.0) or text in columns that newer
+/// builds expect to be text, and one odd value used to break every scan.
+fn text_column(row: &rusqlite::Row<'_>, index: usize) -> rusqlite::Result<String> {
+    use rusqlite::types::ValueRef;
+    Ok(match row.get_ref(index)? {
+        ValueRef::Null => String::new(),
+        ValueRef::Integer(value) => value.to_string(),
+        ValueRef::Real(value) if value.fract() == 0.0 => format!("{value:.0}"),
+        ValueRef::Real(value) => value.to_string(),
+        ValueRef::Text(bytes) | ValueRef::Blob(bytes) => {
+            String::from_utf8_lossy(bytes).into_owned()
+        }
+    })
+}
+
+const TRACK_COLUMNS: &str =
+    "path, relative_folder, filename, extension, file_size_bytes, title, artist, album,
                     genre, year, duration_seconds, proposed_bucket, live365_readiness, scan_status,
                     metadata_dirty, tag_write_status, comment, bpm, musical_key,
-                    bitrate_kbps, sample_rate_hz, bit_depth
-             from tracks where scan_id = ?1 order by relative_folder, filename",
-        )
+                    bitrate_kbps, sample_rate_hz, bit_depth";
+
+fn row_to_track(row: &rusqlite::Row<'_>) -> rusqlite::Result<TrackRow> {
+    Ok(TrackRow {
+        path: text_column(row, 0)?,
+        relative_folder: text_column(row, 1)?,
+        filename: text_column(row, 2)?,
+        extension: text_column(row, 3)?,
+        file_size_bytes: row.get::<_, Option<i64>>(4)?.unwrap_or(0),
+        title: text_column(row, 5)?,
+        artist: text_column(row, 6)?,
+        album: text_column(row, 7)?,
+        genre: text_column(row, 8)?,
+        year: text_column(row, 9)?,
+        duration_seconds: row.get(10)?,
+        proposed_bucket: text_column(row, 11)?,
+        live365_readiness: text_column(row, 12)?,
+        scan_status: text_column(row, 13)?,
+        metadata_dirty: row.get::<_, Option<i64>>(14)?.unwrap_or(0) != 0,
+        tag_write_status: text_column(row, 15)?,
+        comment: text_column(row, 16)?,
+        bpm: text_column(row, 17)?,
+        musical_key: text_column(row, 18)?,
+        bitrate_kbps: row.get(19)?,
+        sample_rate_hz: row.get(20)?,
+        bit_depth: row.get(21)?,
+    })
+}
+
+fn tracks_for_scan(conn: &Connection, scan_id: &str) -> Result<Vec<TrackRow>, String> {
+    let mut stmt = conn
+        .prepare(&format!(
+            "select {TRACK_COLUMNS} from tracks where scan_id = ?1 order by relative_folder, filename"
+        ))
         .map_err(|error| error.to_string())?;
     let rows = stmt
-        .query_map([scan_id], |row| {
-            Ok(TrackRow {
-                path: row.get(0)?,
-                relative_folder: row.get(1)?,
-                filename: row.get(2)?,
-                extension: row.get(3)?,
-                file_size_bytes: row.get(4)?,
-                title: row.get(5)?,
-                artist: row.get(6)?,
-                album: row.get(7)?,
-                genre: row.get(8)?,
-                year: row.get(9)?,
-                duration_seconds: row.get(10)?,
-                proposed_bucket: row.get(11)?,
-                live365_readiness: row.get(12)?,
-                scan_status: row.get(13)?,
-                metadata_dirty: row.get::<_, i64>(14)? != 0,
-                tag_write_status: row.get(15)?,
-                comment: row.get(16)?,
-                bpm: row.get(17)?,
-                musical_key: row.get(18)?,
-                bitrate_kbps: row.get(19)?,
-                sample_rate_hz: row.get(20)?,
-                bit_depth: row.get(21)?,
-            })
-        })
+        .query_map([scan_id], row_to_track)
         .map_err(|error| error.to_string())?;
     rows.collect::<Result<Vec<_>, _>>()
         .map_err(|error| error.to_string())
+}
+
+/// One track of a scan, looked up directly (bulk Trash calls this per file,
+/// so it mustn't load the whole library each time).
+fn track_in_scan(conn: &Connection, scan_id: &str, path: &str) -> Result<Option<TrackRow>, String> {
+    let mut stmt = conn
+        .prepare(&format!(
+            "select {TRACK_COLUMNS} from tracks where scan_id = ?1 and path = ?2 limit 1"
+        ))
+        .map_err(|error| error.to_string())?;
+    let mut rows = stmt
+        .query_map(params![scan_id, path], row_to_track)
+        .map_err(|error| error.to_string())?;
+    rows.next().transpose().map_err(|error| error.to_string())
 }
 
 fn tracks_by_paths(
@@ -1546,7 +1779,9 @@ pub fn run() {
             open_error_log,
             write_tags_to_files,
             restore_latest_tag_backup,
-            move_track_to_trash
+            move_track_to_trash,
+            move_tracks_to_trash,
+            reveal_track_in_finder
         ])
         .build(tauri::generate_context!())
         .expect("error while building Crate OS");
@@ -1558,4 +1793,37 @@ pub fn run() {
             dj_mixes::stop_on_exit(app);
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn tracks_with_null_text_columns_still_load() {
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        // A library made by an older build, where bpm/comment/key allow NULL.
+        conn.execute_batch(
+            "create table tracks (
+                scan_id text, path text, relative_folder text, filename text, extension text,
+                file_size_bytes integer, title text, artist text, album text, genre text, year text,
+                duration_seconds real, proposed_bucket text, live365_readiness text,
+                scan_status text, metadata_dirty integer, tag_write_status text,
+                comment, bpm, musical_key,
+                bitrate_kbps integer, sample_rate_hz integer, bit_depth integer
+             );
+             insert into tracks (scan_id, path, relative_folder, filename, extension, file_size_bytes,
+                title, scan_status, metadata_dirty)
+             values ('s1', '/m/a.mp3', '(root)', 'a.mp3', '.mp3', 10, 'A', 'scanned', 0);
+             insert into tracks (scan_id, path, relative_folder, filename, extension, file_size_bytes,
+                title, scan_status, metadata_dirty, bpm, musical_key)
+             values ('s1', '/m/b.mp3', '(root)', 'b.mp3', '.mp3', 10, 'B', 'scanned', 0, 128.0, 5);",
+        )
+        .unwrap();
+        let tracks = super::tracks_for_scan(&conn, "s1").unwrap();
+        assert_eq!(tracks.len(), 2);
+        assert_eq!(tracks[0].bpm, "");
+        assert_eq!(tracks[0].comment, "");
+        assert_eq!(tracks[0].musical_key, "");
+        assert_eq!(tracks[1].bpm, "128");
+        assert_eq!(tracks[1].musical_key, "5");
+    }
 }

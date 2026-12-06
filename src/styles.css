@@ -500,6 +500,19 @@ h1 sup {
   color: var(--dim);
 }
 
+/* Keep the scan progress to one fixed line so long file paths can't make
+   the page jump up and down while a scan runs. */
+.scan-progress {
+  min-height: 34px;
+}
+
+.scan-progress .status {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  overflow-wrap: normal;
+}
+
 .label {
   color: var(--muted);
 }
@@ -1330,7 +1343,7 @@ tbody input[aria-label="Artist"] {
 
 .dupe-group li {
   display: grid;
-  grid-template-columns: 170px 170px 80px 50px minmax(0, 1fr) 130px;
+  grid-template-columns: 18px 170px 170px 80px 50px minmax(0, 1fr) 130px;
   align-items: center;
   gap: 12px;
   padding: 8px 14px;
@@ -1463,4 +1476,118 @@ tbody input[aria-label="Artist"] {
   justify-content: flex-end;
   gap: 8px;
   margin-top: 16px;
+}
+
+.scan-error {
+  margin-top: 12px;
+  color: #ff8a80;
+  line-height: 1.45;
+}
+
+.dupes-bulk {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 16px;
+  margin: 14px 0 4px;
+  padding: 10px 14px;
+  border: 1px solid rgba(36, 49, 77, 0.8);
+  border-radius: 10px;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.dupes-bulk label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.stat-button {
+  width: 100%;
+  text-align: left;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+
+.stat-button:hover {
+  border-color: var(--accent);
+}
+
+.stat-hint {
+  color: var(--dim);
+  font-size: 11px;
+  margin-top: 2px;
+}
+
+.review-modal {
+  width: min(900px, calc(100vw - 40px));
+  max-height: calc(100vh - 80px);
+  display: flex;
+  flex-direction: column;
+  position: relative;
+}
+
+.review-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+}
+
+.review-list {
+  list-style: none;
+  margin: 12px 0 0;
+  padding: 0;
+  overflow-y: auto;
+  border-top: 1px solid var(--line);
+}
+
+.review-list li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 210px auto;
+  gap: 14px;
+  align-items: center;
+  padding: 10px 2px;
+  border-bottom: 1px solid rgba(36, 49, 77, 0.5);
+  font-size: 13px;
+}
+
+.review-main,
+.review-facts {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.review-main .modal-path {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.review-facts {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.review-reason {
+  color: var(--gold-sun);
+}
+
+.review-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.review-confirm {
+  position: absolute;
+  inset: auto 22px 20px 22px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 16px 18px;
+  box-shadow: 0 18px 40px rgba(0, 0, 0, 0.6);
 }

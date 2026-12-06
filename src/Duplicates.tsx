@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { listen } from "@tauri-apps/api/event";
 import { invoke } from "./lib/errorLog";
 
 export type DuplicateTrack = {
@@ -31,13 +32,16 @@ export default function Duplicates({
 }: {
   tracks: DuplicateTrack[];
   scanId: string | null;
-  onTrashed: (path: string) => void;
+  onTrashed: (paths: string[]) => void;
   onOpenFolder: (relativeFolder: string) => void;
 }) {
   const [confirming, setConfirming] = useState<{ copy: Copy; group: Group } | null>(null);
   const [isTrashing, setIsTrashing] = useState(false);
   const [status, setStatus] = useState("");
   const [onlyLowQuality, setOnlyLowQuality] = useState(false);
+  const [checked, setChecked] = useState<Set<string>>(new Set());
+  const [bulkConfirming, setBulkConfirming] = useState(false);
+  const [bulkProgress, setBulkProgress] = useState<{ done: number; total: number } | null>(null);
 
   const groups = useMemo(() => findDuplicates(tracks), [tracks]);
   const shown = onlyLowQuality
@@ -48,6 +52,75 @@ export default function Duplicates({
     (sum, group) => sum + group.copies.slice(1).reduce((inner, copy) => inner + copy.file_size_bytes, 0),
     0,
   );
+  // Only extra copies can be picked: the best copy of a song is never selectable.
+  const selectable = (copy: Copy, index: number) => index > 0 && copy.scan_status !== "missing";
+  const shownExtras = shown.flatMap((group) => group.copies.filter(selectable));
+  const pickedCopies = groups.flatMap((group) =>
+    group.copies.filter((copy, index) => selectable(copy, index) && checked.has(copy.path)),
+  );
+  const pickedBytes = pickedCopies.reduce((sum, copy) => sum + copy.file_size_bytes, 0);
+  const pickedSongs = groups.filter((group) =>
+    group.copies.some((copy, index) => selectable(copy, index) && checked.has(copy.path)),
+  ).length;
+  const pickedUnknown = pickedCopies.some((copy) => copy.quality.tier === "unknown");
+  const allShownPicked = shownExtras.length > 0 && shownExtras.every((copy) => checked.has(copy.path));
+
+  function toggleCopy(path: string) {
+    setChecked((current) => {
+      const next = new Set(current);
+      if (next.has(path)) next.delete(path);
+      else next.add(path);
+      return next;
+    });
+  }
+
+  function toggleAllShown() {
+    setChecked((current) => {
+      const next = new Set(current);
+      for (const copy of shownExtras) {
+        if (allShownPicked) next.delete(copy.path);
+        else next.add(copy.path);
+      }
+      return next;
+    });
+  }
+
+  async function moveCheckedToTrash() {
+    if (!scanId || pickedCopies.length === 0) return;
+    setIsTrashing(true);
+    setStatus("");
+    const total = pickedCopies.length;
+    setBulkProgress({ done: 0, total });
+    const unlisten = await listen<number>("trash-progress", (event) => setBulkProgress({ done: event.payload, total }));
+    let moved: string[] = [];
+    let failure = "";
+    try {
+      const result = await invoke<{ moved: string[]; failed_path: string | null; error: string | null }>(
+        "move_tracks_to_trash",
+        { args: { scan_id: scanId, paths: pickedCopies.map((copy) => copy.path) } },
+      );
+      moved = result.moved;
+      if (result.failed_path) {
+        const name = result.failed_path.split("/").pop();
+        failure = `Stopped at “${name}”: ${result.error ?? "it couldn’t be moved"}`;
+      }
+    } catch (error) {
+      failure = error instanceof Error ? error.message : String(error);
+    } finally {
+      unlisten();
+    }
+    if (moved.length > 0) onTrashed(moved);
+    const gone = new Set(moved);
+    setChecked((current) => new Set([...current].filter((path) => !gone.has(path))));
+    setStatus(
+      `Moved ${moved.length.toLocaleString()} ${moved.length === 1 ? "copy" : "copies"} to the Trash. To undo, drag them back out of the Trash.` +
+        (failure ? ` ${failure}` : ""),
+    );
+    setBulkProgress(null);
+    setBulkConfirming(false);
+    setIsTrashing(false);
+  }
+
   const needsRescan = tracks.length > 0 && tracks.every((track) => track.bitrate_kbps == null);
 
   async function moveToTrash() {
@@ -56,8 +129,8 @@ export default function Duplicates({
     setStatus("");
     try {
       await invoke("move_track_to_trash", { args: { scan_id: scanId, path: confirming.copy.path } });
-      onTrashed(confirming.copy.path);
-      setStatus(`Moved “${confirming.copy.filename}” to the Trash. You can put it back from the Trash in Finder.`);
+      onTrashed([confirming.copy.path]);
+      setStatus(`Moved “${confirming.copy.filename}” to the Trash. To undo, drag it back out of the Trash.`);
       setConfirming(null);
     } catch (error) {
       setStatus(error instanceof Error ? error.message : String(error));
@@ -79,7 +152,7 @@ export default function Duplicates({
           <p className="dupes-note">
             Copies match when the artist and title are the same and the lengths are within a few seconds, so an
             extended mix and a radio edit stay separate. Nothing is deleted unless you choose it, and files go to
-            the Trash, where you can put them back.
+            the Trash, where you can drag them back out.
           </p>
         </div>
         <label className="dupes-filter">
@@ -91,6 +164,24 @@ export default function Duplicates({
         <p className="dupes-warning">Scan your library again to see the quality of each copy. Older scans didn’t record it.</p>
       ) : null}
       {status ? <p className="status">{status}</p> : null}
+
+      {shownExtras.length > 0 ? (
+        <div className="dupes-bulk">
+          <label>
+            <input type="checkbox" checked={allShownPicked} onChange={toggleAllShown} />
+            Select all extra copies{onlyLowQuality ? " in these songs" : ""} ({shownExtras.length.toLocaleString()}). The best
+            copy of each song is always kept.
+          </label>
+          <button
+            type="button"
+            className="danger-button"
+            disabled={!scanId || pickedCopies.length === 0 || isTrashing}
+            onClick={() => setBulkConfirming(true)}
+          >
+            Move {pickedCopies.length.toLocaleString()} {pickedCopies.length === 1 ? "copy" : "copies"} to Trash
+          </button>
+        </div>
+      ) : null}
 
       <div className="dupe-groups">
         {shown.map((group) => (
@@ -106,6 +197,16 @@ export default function Duplicates({
             <ul>
               {group.copies.map((copy, index) => (
                 <li key={copy.path} className={index === 0 ? "best" : undefined}>
+                  {selectable(copy, index) ? (
+                    <input
+                      type="checkbox"
+                      aria-label={`Select ${copy.filename}`}
+                      checked={checked.has(copy.path)}
+                      onChange={() => toggleCopy(copy.path)}
+                    />
+                  ) : (
+                    <span />
+                  )}
                   <span className={`quality ${copy.quality.tier}`}>{copy.quality.label}</span>
                   <span className="quality-detail">{copy.quality.detail}</span>
                   <span className="copy-size">{formatBytes(copy.file_size_bytes)}</span>
@@ -137,6 +238,49 @@ export default function Duplicates({
         ))}
       </div>
 
+      {bulkConfirming ? (
+        <div className="modal-backdrop" role="presentation" onClick={() => !isTrashing && setBulkConfirming(false)}>
+          <div
+            className="modal"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="bulk-trash-title"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <h3 id="bulk-trash-title">
+              Move {pickedCopies.length.toLocaleString()} {pickedCopies.length === 1 ? "copy" : "copies"} to the Trash?
+            </h3>
+            <p>
+              {formatBytes(pickedBytes)} from {pickedSongs.toLocaleString()} {pickedSongs === 1 ? "song" : "songs"}.
+            </p>
+            <p className="modal-keep">The best copy of each song stays where it is.</p>
+            {pickedUnknown ? (
+              <p className="dupes-warning">
+                Some of these songs have copies of unknown quality, so the “best copy” is a guess. Rescan first to be
+                sure.
+              </p>
+            ) : null}
+            <p className="dupes-note">
+              They go to the Trash, so you can drag them back out. Playlists in other DJ apps that point at these files will
+              lose them.
+            </p>
+            {bulkProgress ? (
+              <p className="status">
+                Moving {bulkProgress.done.toLocaleString()} of {bulkProgress.total.toLocaleString()}…
+              </p>
+            ) : null}
+            <div className="modal-actions">
+              <button type="button" className="ghost-button" disabled={isTrashing} onClick={() => setBulkConfirming(false)}>
+                Cancel
+              </button>
+              <button type="button" className="danger-button" disabled={isTrashing} onClick={moveCheckedToTrash}>
+                {isTrashing ? "Moving…" : `Move ${pickedCopies.length.toLocaleString()} to Trash`}
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+
       {confirming ? (
         <div className="modal-backdrop" role="presentation" onClick={() => !isTrashing && setConfirming(null)}>
           <div
@@ -160,7 +304,7 @@ export default function Duplicates({
               {folderLabel(confirming.group.copies[0].relative_folder)}.
             </p>
             <p className="dupes-note">
-              It goes to the Trash, so you can put it back. Playlists in other DJ apps that point at this file will
+              It goes to the Trash, so you can drag it back out. Playlists in other DJ apps that point at this file will
               lose it.
             </p>
             <div className="modal-actions">

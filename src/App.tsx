@@ -1,5 +1,6 @@
 import DjMixes from "./DjMixes";
 import Duplicates, { countDuplicateGroups } from "./Duplicates";
+import UnknownLength from "./UnknownLength";
 import PlaylistBuilder from "./PlaylistBuilder";
 import { invoke } from "./lib/errorLog";
 import { listen } from "@tauri-apps/api/event";
@@ -96,6 +97,8 @@ export default function App() {
   const [limit, setLimit] = useState("");
   const [isScanning, setIsScanning] = useState(false);
   const [progress, setProgress] = useState<ScanProgress | null>(null);
+  const [scanError, setScanError] = useState("");
+  const [showUnknownLength, setShowUnknownLength] = useState(false);
   const [summary, setSummary] = useState<ScanSummary | null>(null);
   const [tracks, setTracks] = useState<TrackRow[]>([]);
   const [search, setSearch] = useState("");
@@ -138,6 +141,7 @@ export default function App() {
   async function scan() {
     if (!folder) return;
     setIsScanning(true);
+    setScanError("");
     try {
       const result = await invoke<ScanSummary>("scan_library", {
         root: folder,
@@ -145,6 +149,9 @@ export default function App() {
       });
       setSummary(result);
       await refreshLatest();
+    } catch (error) {
+      setProgress(null);
+      setScanError(String(error));
     } finally {
       setIsScanning(false);
     }
@@ -332,13 +339,10 @@ export default function App() {
   const folderTree = buildFolderTree(tracks);
   const duplicateCount = countDuplicateGroups(tracks);
 
-  function trackTrashed(path: string) {
-    setTracks((current) => current.filter((track) => track.path !== path));
-    setSelectedPaths((current) => {
-      const next = new Set(current);
-      next.delete(path);
-      return next;
-    });
+  function trackTrashed(paths: string[]) {
+    const gone = new Set(paths);
+    setTracks((current) => current.filter((track) => !gone.has(track.path)));
+    setSelectedPaths((current) => new Set([...current].filter((path) => !gone.has(path))));
     void invoke<{ summary: ScanSummary | null }>("latest_scan").then((latest) => setSummary(latest.summary));
   }
   const currentNode = folderTree.get(currentFolder) ?? folderTree.get("")!;
@@ -436,6 +440,14 @@ export default function App() {
         />
       ) : null}
       {view === "mixes" ? <DjMixes /> : null}
+      {showUnknownLength ? (
+        <UnknownLength
+          tracks={tracks}
+          scanId={summary?.scan_id ?? null}
+          onClose={() => setShowUnknownLength(false)}
+          onTrashed={trackTrashed}
+        />
+      ) : null}
       {view === "lib" ? (
         <>
           <section className="panel scan-panel">
@@ -474,11 +486,18 @@ export default function App() {
                 </div>
                 <p className="status">
                   {progress
-                    ? `${phaseLabel(progress.phase)} ${progress.current.toLocaleString()} of ${progress.total.toLocaleString()}`
+                    ? progress.phase === "discovering"
+                      ? `${phaseLabel(progress.phase)} ${progress.current.toLocaleString()} so far`
+                      : `${phaseLabel(progress.phase)} ${progress.current.toLocaleString()} of ${progress.total.toLocaleString()}`
                     : "Starting scan…"}
                   {progress?.path ? <span className="status-path"> · {progress.path}</span> : null}
                 </p>
               </div>
+            ) : null}
+            {scanError && !isScanning ? (
+              <p className="status scan-error" role="alert">
+                {scanError}
+              </p>
             ) : null}
           </section>
 
@@ -487,7 +506,12 @@ export default function App() {
               <Stat label="Tracks" value={summary.track_count.toLocaleString()} />
               <Stat label="Size" value={formatBytes(summary.total_bytes)} />
               <Stat label="Runtime" value={formatRuntime(summary.known_runtime_seconds)} />
-              <Stat label="Unknown length" value={summary.unknown_runtime_count.toLocaleString()} />
+              <Stat
+                label="Unknown length"
+                value={summary.unknown_runtime_count.toLocaleString()}
+                hint={summary.unknown_runtime_count > 0 ? "Click to review" : undefined}
+                onClick={summary.unknown_runtime_count > 0 ? () => setShowUnknownLength(true) : undefined}
+              />
             </section>
           ) : null}
 
@@ -1020,7 +1044,26 @@ function formatClock(seconds: number | null) {
   return hours > 0 ? `${hours}:${minutes.toString().padStart(2, "0")}:${secs}` : `${minutes}:${secs}`;
 }
 
-function Stat({ label, value }: { label: string; value: string }) {
+function Stat({
+  label,
+  value,
+  hint,
+  onClick,
+}: {
+  label: string;
+  value: string;
+  hint?: string;
+  onClick?: () => void;
+}) {
+  if (onClick) {
+    return (
+      <button type="button" className="stat panel stat-button" onClick={onClick}>
+        <div className="label">{label}</div>
+        <div className="value">{value}</div>
+        {hint ? <div className="stat-hint">{hint}</div> : null}
+      </button>
+    );
+  }
   return (
     <div className="stat panel">
       <div className="label">{label}</div>

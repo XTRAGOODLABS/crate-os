@@ -2,6 +2,16 @@
 
 Crate OS began inside the Murphys Community Radio project in June 2026 and was split out for the DJ Edition. The Git history keeps the Crate OS steps from that project, leaving out the radio station's own publishing tools; personal folder paths in older steps were replaced with `<you>` / `<drive>`.
 
+## 0.2.0-beta.4
+
+- Fix: scanning a big music drive works again. Libraries made by earlier versions could hold empty or number-only BPM, comment or key values, and one of those stopped the whole scan.
+- The scan progress bar now moves, with a running count, and the page no longer jumps around while it scans.
+- If a scan can't finish, it now says why under the scan bar (for example, macOS not letting Crate OS read a drive, with the steps to fix it) instead of doing nothing.
+- One damaged or unreadable file no longer stops a scan; it's skipped. Hidden macOS files on external drives (like `._song.mp3`) are skipped too.
+- **Duplicates:** tick the extra copies you want gone, or select all of them at once, and move them to the Trash with one confirm. The best copy of each song can't be selected.
+- **Unknown length** on the Library page is now clickable: it lists those tracks with where they are, their format and a likely reason, with Show in Finder and Move to Trash.
+- Moving files to the Trash is now silent and faster. To undo, drag a file back out of the Trash (Finder's Put Back doesn't apply).
+
 ## 0.2.0-beta.3
 
 - New look: the whole app uses the **Midnight** colours from Spin Deck, with a bigger Crate OS logo.
