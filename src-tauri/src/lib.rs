@@ -1221,7 +1221,11 @@ fn filtered_export_tracks(tracks: Vec<TrackRow>, args: &ExportArgs) -> Vec<Track
         })
         .filter(|track| {
             if selected_paths.is_empty() {
-                folder_filter.is_none_or(|folder| track.relative_folder == *folder)
+                folder_filter.is_none_or(|folder| {
+                    // A folder export includes the folders inside it.
+                    track.relative_folder == *folder
+                        || track.relative_folder.starts_with(&format!("{folder}/"))
+                })
             } else {
                 true
             }
