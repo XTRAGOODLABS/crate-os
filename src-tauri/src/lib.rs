@@ -605,24 +605,74 @@ async fn scan_library(
 fn scan_library_blocking(app: AppHandle, args: ScanArgs) -> Result<ScanSummary, String> {
     let root = PathBuf::from(&args.root);
     if !root.is_dir() {
-        return Err("Choose an existing folder before scanning.".to_string());
+        return Err(format!(
+            "Crate OS can't find the folder {}. If it's on an external drive, check that the drive is plugged in and shows up in Finder, then choose the folder again with Browse.",
+            root.display()
+        ));
+    }
+
+    if let Err(error) = fs::read_dir(&root) {
+        return Err(folder_access_message(&root, &error));
     }
 
     let mut files = Vec::new();
-    for entry in WalkDir::new(&root)
+    let mut unreadable_folders = 0_usize;
+    let mut first_unreadable: Option<String> = None;
+    let walker = WalkDir::new(&root)
         .follow_links(false)
         .into_iter()
-        .filter_map(Result::ok)
-    {
+        .filter_entry(|entry| entry.depth() == 0 || !is_hidden_system_entry(entry.path()));
+    for entry in walker {
+        let entry = match entry {
+            Ok(entry) => entry,
+            Err(error) => {
+                // Don't hide these: on macOS a blocked drive shows up here.
+                unreadable_folders += 1;
+                if first_unreadable.is_none() {
+                    first_unreadable = error
+                        .path()
+                        .map(|path| path.to_string_lossy().to_string());
+                }
+                continue;
+            }
+        };
         if !entry.file_type().is_file() {
             continue;
         }
         if is_audio_file(entry.path()) {
             files.push(entry.path().to_path_buf());
+            if files.len() % 250 == 0 {
+                let _ = app.emit(
+                    "scan-progress",
+                    ScanProgress {
+                        phase: "discovering".to_string(),
+                        current: files.len(),
+                        total: 0,
+                        path: Some(entry.path().to_string_lossy().to_string()),
+                    },
+                );
+            }
             if args.limit.is_some_and(|limit| files.len() >= limit) {
                 break;
             }
         }
+    }
+
+    if files.is_empty() {
+        if unreadable_folders > 0 {
+            return Err(format!(
+                "Crate OS couldn't open {unreadable_folders} folder(s) on this drive{}, so no music was found. {}",
+                first_unreadable
+                    .map(|path| format!(" (for example {path})"))
+                    .unwrap_or_default(),
+                PERMISSION_HELP
+            ));
+        }
+        return Err(format!(
+            "No music files were found in {}. Crate OS looks for {} files. Check that this is the folder that holds your music.",
+            root.display(),
+            AUDIO_EXTENSIONS.join(", ")
+        ));
     }
 
     let total = files.len();
@@ -650,7 +700,10 @@ fn scan_library_blocking(app: AppHandle, args: ScanArgs) -> Result<ScanSummary, 
             },
         );
 
-        let metadata = fs::metadata(file).map_err(|error| error.to_string())?;
+        // One unreadable file (unplugged mid-scan, odd permissions) shouldn't sink the whole scan.
+        let Ok(metadata) = fs::metadata(file) else {
+            continue;
+        };
         let size = metadata.len() as i64;
         total_bytes += size;
         let mut track = track_from_path(&root, file, size);
@@ -809,7 +862,10 @@ struct AudioTags {
 }
 
 fn audio_tags(file: &Path) -> AudioTags {
-    let Ok(tagged_file) = lofty::read_from_path(file) else {
+    // A damaged file can make the tag reader panic. In a big library that one
+    // file used to sink the whole scan, so treat a panic like unreadable tags.
+    let read = std::panic::catch_unwind(|| lofty::read_from_path(file));
+    let Ok(Ok(tagged_file)) = read else {
         return AudioTags::default();
     };
     let properties = tagged_file.properties();
@@ -934,7 +990,37 @@ fn classify(haystack: &str) -> String {
     "day_safe_review".to_string()
 }
 
+const PERMISSION_HELP: &str = "On a Mac, open System Settings > Privacy & Security > Files and Folders, find Crate OS, and turn on Removable Volumes (or Network Volumes). If Crate OS isn't listed, add it under Full Disk Access. Then quit Crate OS, reopen it, and pick the folder with Browse.";
+
+fn folder_access_message(root: &Path, error: &std::io::Error) -> String {
+    if error.kind() == std::io::ErrorKind::PermissionDenied {
+        format!(
+            "macOS isn't letting Crate OS read {}. {}",
+            root.display(),
+            PERMISSION_HELP
+        )
+    } else {
+        format!(
+            "Crate OS couldn't open {}: {}. Check that the drive is plugged in and mounted, then try again.",
+            root.display(),
+            error
+        )
+    }
+}
+
+/// Skips macOS bookkeeping on external drives: "._song.mp3" resource-fork
+/// files that exFAT/FAT drives get next to every track, plus folders such as
+/// .Spotlight-V100, .Trashes and .fseventsd that the app can't (and needn't) read.
+fn is_hidden_system_entry(path: &Path) -> bool {
+    path.file_name()
+        .map(|name| name.to_string_lossy().starts_with('.'))
+        .unwrap_or(false)
+}
+
 fn is_audio_file(path: &Path) -> bool {
+    if is_hidden_system_entry(path) {
+        return false;
+    }
     path.extension()
         .map(|ext| ext.to_string_lossy().to_lowercase())
         .is_some_and(|ext| AUDIO_EXTENSIONS.contains(&ext.as_str()))

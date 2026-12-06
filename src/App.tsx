@@ -96,6 +96,7 @@ export default function App() {
   const [limit, setLimit] = useState("");
   const [isScanning, setIsScanning] = useState(false);
   const [progress, setProgress] = useState<ScanProgress | null>(null);
+  const [scanError, setScanError] = useState("");
   const [summary, setSummary] = useState<ScanSummary | null>(null);
   const [tracks, setTracks] = useState<TrackRow[]>([]);
   const [search, setSearch] = useState("");
@@ -138,6 +139,7 @@ export default function App() {
   async function scan() {
     if (!folder) return;
     setIsScanning(true);
+    setScanError("");
     try {
       const result = await invoke<ScanSummary>("scan_library", {
         root: folder,
@@ -145,6 +147,9 @@ export default function App() {
       });
       setSummary(result);
       await refreshLatest();
+    } catch (error) {
+      setProgress(null);
+      setScanError(String(error));
     } finally {
       setIsScanning(false);
     }
@@ -474,11 +479,18 @@ export default function App() {
                 </div>
                 <p className="status">
                   {progress
-                    ? `${phaseLabel(progress.phase)} ${progress.current.toLocaleString()} of ${progress.total.toLocaleString()}`
+                    ? progress.phase === "discovering"
+                      ? `${phaseLabel(progress.phase)} ${progress.current.toLocaleString()} so far`
+                      : `${phaseLabel(progress.phase)} ${progress.current.toLocaleString()} of ${progress.total.toLocaleString()}`
                     : "Starting scan…"}
                   {progress?.path ? <span className="status-path"> · {progress.path}</span> : null}
                 </p>
               </div>
+            ) : null}
+            {scanError && !isScanning ? (
+              <p className="status scan-error" role="alert">
+                {scanError}
+              </p>
             ) : null}
           </section>
 

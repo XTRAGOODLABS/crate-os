@@ -1464,3 +1464,9 @@ tbody input[aria-label="Artist"] {
   gap: 8px;
   margin-top: 16px;
 }
+
+.scan-error {
+  margin-top: 12px;
+  color: #ff8a80;
+  line-height: 1.45;
+}
