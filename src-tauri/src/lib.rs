@@ -446,6 +446,28 @@ struct TrashTrackArgs {
     path: String,
 }
 
+/// Shows one scanned audio file selected in Finder.
+#[tauri::command]
+fn reveal_track_in_finder(app: AppHandle, args: TrashTrackArgs) -> Result<(), String> {
+    let conn = open_database(&app)?;
+    init_database(&conn)?;
+    // Only files that are in this scan can be revealed.
+    let track = tracks_by_paths(&conn, &args.scan_id, std::slice::from_ref(&args.path))?
+        .into_iter()
+        .next()
+        .ok_or_else(|| "That file is not in the latest scan.".to_string())?;
+    let file = Path::new(&track.path);
+    if !file.exists() {
+        return Err("The file is no longer there. Rescan to update the list.".to_string());
+    }
+    if cfg!(target_os = "macos") {
+        Command::new("open").arg("-R").arg(file).status().map_err(|error| error.to_string())?;
+        Ok(())
+    } else {
+        open_path(file.parent().unwrap_or(file))
+    }
+}
+
 /// Moves one scanned audio file to the Trash (never a permanent delete) and drops it from the scan.
 #[tauri::command]
 fn move_track_to_trash(app: AppHandle, args: TrashTrackArgs) -> Result<(), String> {
@@ -1652,7 +1674,8 @@ pub fn run() {
             open_error_log,
             write_tags_to_files,
             restore_latest_tag_backup,
-            move_track_to_trash
+            move_track_to_trash,
+            reveal_track_in_finder
         ])
         .build(tauri::generate_context!())
         .expect("error while building Crate OS");

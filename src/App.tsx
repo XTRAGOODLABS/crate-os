@@ -1,5 +1,6 @@
 import DjMixes from "./DjMixes";
 import Duplicates, { countDuplicateGroups } from "./Duplicates";
+import UnknownLength from "./UnknownLength";
 import PlaylistBuilder from "./PlaylistBuilder";
 import { invoke } from "./lib/errorLog";
 import { listen } from "@tauri-apps/api/event";
@@ -97,6 +98,7 @@ export default function App() {
   const [isScanning, setIsScanning] = useState(false);
   const [progress, setProgress] = useState<ScanProgress | null>(null);
   const [scanError, setScanError] = useState("");
+  const [showUnknownLength, setShowUnknownLength] = useState(false);
   const [summary, setSummary] = useState<ScanSummary | null>(null);
   const [tracks, setTracks] = useState<TrackRow[]>([]);
   const [search, setSearch] = useState("");
@@ -438,6 +440,14 @@ export default function App() {
         />
       ) : null}
       {view === "mixes" ? <DjMixes /> : null}
+      {showUnknownLength ? (
+        <UnknownLength
+          tracks={tracks}
+          scanId={summary?.scan_id ?? null}
+          onClose={() => setShowUnknownLength(false)}
+          onTrashed={trackTrashed}
+        />
+      ) : null}
       {view === "lib" ? (
         <>
           <section className="panel scan-panel">
@@ -496,7 +506,12 @@ export default function App() {
               <Stat label="Tracks" value={summary.track_count.toLocaleString()} />
               <Stat label="Size" value={formatBytes(summary.total_bytes)} />
               <Stat label="Runtime" value={formatRuntime(summary.known_runtime_seconds)} />
-              <Stat label="Unknown length" value={summary.unknown_runtime_count.toLocaleString()} />
+              <Stat
+                label="Unknown length"
+                value={summary.unknown_runtime_count.toLocaleString()}
+                hint={summary.unknown_runtime_count > 0 ? "Click to review" : undefined}
+                onClick={summary.unknown_runtime_count > 0 ? () => setShowUnknownLength(true) : undefined}
+              />
             </section>
           ) : null}
 
@@ -1029,7 +1044,26 @@ function formatClock(seconds: number | null) {
   return hours > 0 ? `${hours}:${minutes.toString().padStart(2, "0")}:${secs}` : `${minutes}:${secs}`;
 }
 
-function Stat({ label, value }: { label: string; value: string }) {
+function Stat({
+  label,
+  value,
+  hint,
+  onClick,
+}: {
+  label: string;
+  value: string;
+  hint?: string;
+  onClick?: () => void;
+}) {
+  if (onClick) {
+    return (
+      <button type="button" className="stat panel stat-button" onClick={onClick}>
+        <div className="label">{label}</div>
+        <div className="value">{value}</div>
+        {hint ? <div className="stat-hint">{hint}</div> : null}
+      </button>
+    );
+  }
   return (
     <div className="stat panel">
       <div className="label">{label}</div>
