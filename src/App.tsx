@@ -337,13 +337,10 @@ export default function App() {
   const folderTree = buildFolderTree(tracks);
   const duplicateCount = countDuplicateGroups(tracks);
 
-  function trackTrashed(path: string) {
-    setTracks((current) => current.filter((track) => track.path !== path));
-    setSelectedPaths((current) => {
-      const next = new Set(current);
-      next.delete(path);
-      return next;
-    });
+  function trackTrashed(paths: string[]) {
+    const gone = new Set(paths);
+    setTracks((current) => current.filter((track) => !gone.has(track.path)));
+    setSelectedPaths((current) => new Set([...current].filter((path) => !gone.has(path))));
     void invoke<{ summary: ScanSummary | null }>("latest_scan").then((latest) => setSummary(latest.summary));
   }
   const currentNode = folderTree.get(currentFolder) ?? folderTree.get("")!;
