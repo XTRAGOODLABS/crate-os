@@ -4,8 +4,6 @@ import { invoke } from "./lib/errorLog";
 import { listen } from "@tauri-apps/api/event";
 import { useCallback, useEffect, useState } from "react";
 import { productByline, productName } from "./lib/brand";
-import { checkFeature } from "./lib/paywall/featureGate";
-import type { ToolkitTier } from "./lib/entitlements";
 
 type ScanSummary = {
   scan_id: string;
@@ -109,8 +107,6 @@ export default function App() {
   const [isWritingTags, setIsWritingTags] = useState(false);
   const [isRestoringTags, setIsRestoringTags] = useState(false);
   const [isFileMenuOpen, setIsFileMenuOpen] = useState(false);
-  const currentTier: ToolkitTier = "pro";
-  const advancedExportGate = checkFeature(currentTier, "live365.upload.apply");
 
   const refreshLatest = useCallback(async () => {
     const latest = await invoke<{ summary: ScanSummary | null; tracks: TrackRow[] }>(
@@ -434,7 +430,7 @@ export default function App() {
                   <button
                     type="button"
                     role="menuitem"
-                    disabled={!summary || !advancedExportGate.allowed}
+                    disabled={!summary}
                     onClick={() => exportScan("json")}
                   >
                     Export JSON
@@ -442,7 +438,7 @@ export default function App() {
                   <button
                     type="button"
                     role="menuitem"
-                    disabled={!summary || !advancedExportGate.allowed}
+                    disabled={!summary}
                     onClick={() => exportScan("live365")}
                   >
                     Live365 CSV
