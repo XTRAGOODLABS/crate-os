@@ -1,4 +1,5 @@
 import DjMixes from "./DjMixes";
+import Duplicates, { countDuplicateGroups } from "./Duplicates";
 import PlaylistBuilder from "./PlaylistBuilder";
 import { invoke } from "./lib/errorLog";
 import { listen } from "@tauri-apps/api/event";
@@ -35,6 +36,9 @@ type TrackRow = {
   comment: string;
   bpm: string;
   musical_key: string;
+  bitrate_kbps: number | null;
+  sample_rate_hz: number | null;
+  bit_depth: number | null;
   duration_seconds: number | null;
   proposed_bucket: string;
   live365_readiness: string;
@@ -87,7 +91,7 @@ const statusOptions = ["all", "new", "changed", "unchanged", "missing", "scanned
 
 
 export default function App() {
-  const [view, setView] = useState<"lib" | "builder" | "mixes">("lib");
+  const [view, setView] = useState<"lib" | "dupes" | "builder" | "mixes">("lib");
   const [folder, setFolder] = useState("");
   const [limit, setLimit] = useState("");
   const [isScanning, setIsScanning] = useState(false);
@@ -326,6 +330,17 @@ export default function App() {
   }
 
   const folderTree = buildFolderTree(tracks);
+  const duplicateCount = countDuplicateGroups(tracks);
+
+  function trackTrashed(path: string) {
+    setTracks((current) => current.filter((track) => track.path !== path));
+    setSelectedPaths((current) => {
+      const next = new Set(current);
+      next.delete(path);
+      return next;
+    });
+    void invoke<{ summary: ScanSummary | null }>("latest_scan").then((latest) => setSummary(latest.summary));
+  }
   const currentNode = folderTree.get(currentFolder) ?? folderTree.get("")!;
   const folderStillExists = folderTree.has(currentFolder);
   useEffect(() => {
@@ -386,6 +401,15 @@ export default function App() {
           >
             Library
           </button>
+          <button
+            type="button"
+            className={view === "dupes" ? "tab active" : "tab"}
+            aria-pressed={view === "dupes"}
+            onClick={() => setView("dupes")}
+          >
+            Duplicates
+            {duplicateCount > 0 ? <span className="tab-badge">{duplicateCount.toLocaleString()}</span> : null}
+          </button>
           <button type="button" className={view === "builder" ? "tab active" : "tab"}
             aria-pressed={view === "builder"} onClick={() => setView("builder")}>Crate Builder</button>
           <button type="button" className={view === "mixes" ? "tab active" : "tab"}
@@ -400,6 +424,17 @@ export default function App() {
       </header>
 
       {view === "builder" ? <PlaylistBuilder tracks={tracks} /> : null}
+      {view === "dupes" ? (
+        <Duplicates
+          tracks={tracks}
+          scanId={summary?.scan_id ?? null}
+          onTrashed={trackTrashed}
+          onOpenFolder={(relativeFolder) => {
+            openFolder(folderKey(relativeFolder));
+            setView("lib");
+          }}
+        />
+      ) : null}
       {view === "mixes" ? <DjMixes /> : null}
       {view === "lib" ? (
         <>

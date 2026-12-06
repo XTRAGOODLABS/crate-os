@@ -69,6 +69,13 @@ struct TrackRow {
     bpm: String,
     #[serde(default)]
     musical_key: String,
+    // Audio quality, read during the scan.
+    #[serde(default)]
+    bitrate_kbps: Option<i64>,
+    #[serde(default)]
+    sample_rate_hz: Option<i64>,
+    #[serde(default)]
+    bit_depth: Option<i64>,
     duration_seconds: Option<f64>,
     proposed_bucket: String,
     live365_readiness: String,
@@ -433,6 +440,52 @@ fn bulk_update_tracks(app: AppHandle, update: BulkMetadataUpdate) -> Result<(), 
     Ok(())
 }
 
+#[derive(Debug, Deserialize)]
+struct TrashTrackArgs {
+    scan_id: String,
+    path: String,
+}
+
+/// Moves one scanned audio file to the Trash (never a permanent delete) and drops it from the scan.
+#[tauri::command]
+fn move_track_to_trash(app: AppHandle, args: TrashTrackArgs) -> Result<(), String> {
+    let conn = open_database(&app)?;
+    init_database(&conn)?;
+    // Only files that are in this scan can be trashed.
+    let track = tracks_by_paths(&conn, &args.scan_id, std::slice::from_ref(&args.path))?
+        .into_iter()
+        .next()
+        .ok_or_else(|| "That file is not in the latest scan.".to_string())?;
+    let file = Path::new(&track.path);
+    if !file.is_file() {
+        return Err("The file is no longer there. Rescan to update the list.".to_string());
+    }
+    trash::delete(file).map_err(|error| format!("Could not move to Trash: {error}"))?;
+
+    conn.execute(
+        "delete from tracks where scan_id = ?1 and path = ?2",
+        params![args.scan_id, track.path],
+    )
+    .map_err(|error| error.to_string())?;
+    let counted = track.scan_status != "missing";
+    conn.execute(
+        "update scans
+         set track_count = max(track_count - 1, 0),
+             total_bytes = max(total_bytes - ?1, 0),
+             known_runtime_seconds = max(known_runtime_seconds - ?2, 0),
+             unknown_runtime_count = max(unknown_runtime_count - ?3, 0)
+         where id = ?4",
+        params![
+            if counted { track.file_size_bytes } else { 0 },
+            if counted { track.duration_seconds.unwrap_or(0.0) } else { 0.0 },
+            (counted && track.duration_seconds.is_none()) as i64,
+            args.scan_id,
+        ],
+    )
+    .map_err(|error| error.to_string())?;
+    Ok(())
+}
+
 #[tauri::command]
 fn write_tags_to_files(app: AppHandle, args: WriteTagsArgs) -> Result<WriteTagsResponse, String> {
     if args.paths.is_empty() {
@@ -728,6 +781,9 @@ fn track_from_path(root: &Path, file: &Path, size: i64) -> TrackRow {
         comment: audio_tags.comment,
         bpm: audio_tags.bpm,
         musical_key: audio_tags.musical_key,
+        bitrate_kbps: audio_tags.bitrate_kbps,
+        sample_rate_hz: audio_tags.sample_rate_hz,
+        bit_depth: audio_tags.bit_depth,
         duration_seconds: audio_duration_seconds(file),
         proposed_bucket,
         live365_readiness,
@@ -747,17 +803,31 @@ struct AudioTags {
     comment: String,
     bpm: String,
     musical_key: String,
+    bitrate_kbps: Option<i64>,
+    sample_rate_hz: Option<i64>,
+    bit_depth: Option<i64>,
 }
 
 fn audio_tags(file: &Path) -> AudioTags {
     let Ok(tagged_file) = lofty::read_from_path(file) else {
         return AudioTags::default();
     };
+    let properties = tagged_file.properties();
+    let quality = AudioTags {
+        bitrate_kbps: properties
+            .audio_bitrate()
+            .or_else(|| properties.overall_bitrate())
+            .filter(|value| *value > 0)
+            .map(i64::from),
+        sample_rate_hz: properties.sample_rate().filter(|value| *value > 0).map(i64::from),
+        bit_depth: properties.bit_depth().map(i64::from),
+        ..AudioTags::default()
+    };
     let Some(tag) = tagged_file
         .primary_tag()
         .or_else(|| tagged_file.first_tag())
     else {
-        return AudioTags::default();
+        return quality;
     };
 
     AudioTags {
@@ -794,6 +864,7 @@ fn audio_tags(file: &Path) -> AudioTags {
             .get_string(&ItemKey::InitialKey)
             .map(|value| value.trim().to_string())
             .unwrap_or_default(),
+        ..quality
     }
 }
 
@@ -907,6 +978,9 @@ fn init_database(conn: &Connection) -> Result<(), String> {
             [],
         );
     }
+    for column in ["bitrate_kbps", "sample_rate_hz", "bit_depth"] {
+        let _ = conn.execute(&format!("alter table tracks add column {column} integer"), []);
+    }
     Ok(())
 }
 
@@ -946,8 +1020,10 @@ fn save_scan(
             "insert into tracks (
               scan_id, path, relative_folder, filename, extension, file_size_bytes,
               title, artist, album, genre, year, duration_seconds, proposed_bucket, live365_readiness,
-              scan_status, metadata_dirty, tag_write_status, comment, bpm, musical_key
-            ) values (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20)",
+              scan_status, metadata_dirty, tag_write_status, comment, bpm, musical_key,
+              bitrate_kbps, sample_rate_hz, bit_depth
+            ) values (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20,
+                      ?21, ?22, ?23)",
             params![
                 scan_id,
                 track.path,
@@ -969,6 +1045,9 @@ fn save_scan(
                 track.comment,
                 track.bpm,
                 track.musical_key,
+                track.bitrate_kbps,
+                track.sample_rate_hz,
+                track.bit_depth,
             ],
         )
         .map_err(|error| error.to_string())?;
@@ -1016,7 +1095,8 @@ fn tracks_for_scan(conn: &Connection, scan_id: &str) -> Result<Vec<TrackRow>, St
         .prepare(
             "select path, relative_folder, filename, extension, file_size_bytes, title, artist, album,
                     genre, year, duration_seconds, proposed_bucket, live365_readiness, scan_status,
-                    metadata_dirty, tag_write_status, comment, bpm, musical_key
+                    metadata_dirty, tag_write_status, comment, bpm, musical_key,
+                    bitrate_kbps, sample_rate_hz, bit_depth
              from tracks where scan_id = ?1 order by relative_folder, filename",
         )
         .map_err(|error| error.to_string())?;
@@ -1042,6 +1122,9 @@ fn tracks_for_scan(conn: &Connection, scan_id: &str) -> Result<Vec<TrackRow>, St
                 comment: row.get(16)?,
                 bpm: row.get(17)?,
                 musical_key: row.get(18)?,
+                bitrate_kbps: row.get(19)?,
+                sample_rate_hz: row.get(20)?,
+                bit_depth: row.get(21)?,
             })
         })
         .map_err(|error| error.to_string())?;
@@ -1462,7 +1545,8 @@ pub fn run() {
             open_suggest_idea,
             open_error_log,
             write_tags_to_files,
-            restore_latest_tag_backup
+            restore_latest_tag_backup,
+            move_track_to_trash
         ])
         .build(tauri::generate_context!())
         .expect("error while building Crate OS");
