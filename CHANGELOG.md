@@ -2,6 +2,11 @@
 
 Crate OS began inside the Murphys Community Radio project in June 2026 and was split out for the DJ Edition. The Git history keeps the Crate OS steps from that project, leaving out the radio station's own publishing tools; personal folder paths in older steps were replaced with `<you>` / `<drive>`.
 
+## Unreleased
+
+- **GOOD MIXX has been removed from Crate OS.** It now lives on its own and inside Spin Deck. That takes away the GOOD MIXX tab, djay and Traktor now-playing, next-track suggestions, set review, MY MIXES, the Traktor link installer and the iPad / Meta Portal link. Your saved GOOD MIXX data in Crate OS's Application Support folder is left where it is.
+- The app is smaller and no longer starts a background helper or opens a network port.
+
 ## 0.2.0-beta.4
 
 - Fix: scanning a big music drive works again. Libraries made by earlier versions could hold empty or number-only BPM, comment or key values, and one of those stopped the whole scan.

@@ -1,12 +1,6 @@
 use chrono::Utc;
-mod dj_mixes;
 mod error_report;
 
-use dj_mixes::{
-    dj_mixes_status, import_legacy_dj_mixes_data, open_dj_mixes_browser,
-    open_traktor_link_installer, open_traktor_link_remover, start_dj_mixes, stop_dj_mixes,
-    DjMixesState,
-};
 use lofty::config::WriteOptions;
 use lofty::file::{AudioFile, TaggedFileExt};
 use lofty::tag::{Accessor, ItemKey, Tag};
@@ -1747,8 +1741,7 @@ fn open_url(url: &str) -> Result<(), String> {
 }
 
 pub fn run() {
-    let app = tauri::Builder::default()
-        .manage(DjMixesState::default())
+    tauri::Builder::default()
         .setup(|app| {
             // problem reports: errors stay in a log on this Mac until the person chooses to report them
             if let Ok(dir) = app.path().app_data_dir() {
@@ -1757,13 +1750,6 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            dj_mixes_status,
-            start_dj_mixes,
-            stop_dj_mixes,
-            import_legacy_dj_mixes_data,
-            open_dj_mixes_browser,
-            open_traktor_link_installer,
-            open_traktor_link_remover,
             choose_folder,
             latest_scan,
             scan_library,
@@ -1783,16 +1769,8 @@ pub fn run() {
             move_tracks_to_trash,
             reveal_track_in_finder
         ])
-        .build(tauri::generate_context!())
-        .expect("error while building Crate OS");
-    app.run(|app, event| {
-        if matches!(
-            event,
-            tauri::RunEvent::Exit | tauri::RunEvent::ExitRequested { .. }
-        ) {
-            dj_mixes::stop_on_exit(app);
-        }
-    });
+        .run(tauri::generate_context!())
+        .expect("error while running Crate OS");
 }
 
 #[cfg(test)]

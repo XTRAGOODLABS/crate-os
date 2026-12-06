@@ -2,11 +2,6 @@ dist/
 node_modules/
 src-tauri/gen/
 src-tauri/target/
-.dj-mixes-build-venv/
-dj-mixes-runtime/build/
-dj-mixes-runtime/dist/
-src-tauri/binaries/dj-mixes-server-*
 .DS_Store
 *.log
-__pycache__/
 dist-release/

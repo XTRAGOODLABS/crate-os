@@ -7,8 +7,6 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build",
-    "test:dj-mixes": "python3 -m unittest discover -s dj-mixes-runtime/tests -v",
-    "dj-mixes:build": "bash scripts/build-dj-mixes-sidecar.sh",
     "tauri": "tauri",
     "tauri:dev": "tauri dev",
     "tauri:build": "tauri build",

@@ -32,8 +32,6 @@ jobs:
           cache-dependency-path: package-lock.json
       - uses: dtolnay/rust-toolchain@stable
       - run: npm ci
-      - run: npm run test:dj-mixes
-      - run: npm run dj-mixes:build
       - run: npm run build
       - run: cargo test --manifest-path src-tauri/Cargo.toml
       - run: npm run tauri:build:app
