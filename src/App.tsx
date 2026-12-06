@@ -3,7 +3,7 @@ import PlaylistBuilder from "./PlaylistBuilder";
 import { invoke } from "./lib/errorLog";
 import { listen } from "@tauri-apps/api/event";
 import { useCallback, useEffect, useState } from "react";
-import { productByline, productName } from "./lib/brand";
+import { productByline, productName, productTagline } from "./lib/brand";
 
 type ScanSummary = {
   scan_id: string;
@@ -356,10 +356,14 @@ export default function App() {
       <header className="topbar">
         <div className="brand-lockup">
           {/* eslint-disable-next-line @next/next/no-img-element -- Vite/Tauri app, not a Next.js route. */}
-          <img src="/crate-os-logo-mark.png" alt="" className="brand-logo" />
+          <img src="/crate-os-logo-midnight.png" alt="" className="brand-logo" />
           <div>
-            <h1>{productName}™</h1>
+            <h1>
+              {productName}
+              <sup>™</sup>
+            </h1>
             <p className="product-byline">{productByline}</p>
+            <p className="product-tagline">{productTagline}</p>
           </div>
         </div>
         <nav className="tabs" aria-label="Sections">

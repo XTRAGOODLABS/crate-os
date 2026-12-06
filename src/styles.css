@@ -95,27 +95,48 @@ header {
 }
 
 .brand-logo {
-  width: 42px;
-  height: 42px;
+  height: 84px;
+  width: auto;
   flex: none;
-  object-fit: contain;
-  border: 1px solid var(--line-soft);
-  border-radius: 10px;
-  background: var(--card);
-  padding: 5px;
+  filter: drop-shadow(0 0 18px rgba(79, 209, 255, 0.35));
+}
+
+.brand-lockup {
+  gap: 20px;
 }
 
 h1 {
-  font-size: 20px;
-  font-weight: 600;
+  font-size: 30px;
+  font-weight: 700;
   margin: 0;
-  letter-spacing: 0.01em;
+  letter-spacing: -0.01em;
+  line-height: 1.1;
+  background: linear-gradient(90deg, #e6ecff, var(--accent));
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+h1 sup {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--muted);
+  -webkit-text-fill-color: var(--muted);
+  margin-left: 2px;
 }
 
 .product-byline {
   font-size: 12px;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--accent-2);
+  margin: 4px 0 0;
+}
+
+.product-tagline {
+  font-size: 13px;
   color: var(--muted);
-  margin: 1px 0 0;
+  margin: 2px 0 0;
 }
 
 .tabs {
@@ -1184,3 +1205,9 @@ tbody input[aria-label="Artist"] {
 @media (max-width: 850px) { .playlist-builder-grid { grid-template-columns: 1fr; } .playlist-builder-head { align-items: stretch; flex-direction: column; } .playlist-builder-head label { min-width: 0; } }
 
 
+
+.path-field input:focus {
+  border: 0;
+  box-shadow: none;
+  background: transparent;
+}
